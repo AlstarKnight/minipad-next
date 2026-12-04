@@ -52,7 +52,8 @@ concurrency:
 jobs:
   android:
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    # 平时 5–7.5 分钟(依赖更新后缓存失效时也在这个范围)。发布时 build.yml 调用的也是这个 job
+    timeout-minutes: 15
     outputs:
       apk: ${{ steps.sign.outputs.apk }}
     steps:

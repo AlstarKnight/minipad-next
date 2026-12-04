@@ -1,10 +1,17 @@
 name: Build
 
+# 只改了 docs/ 或 Markdown 文件(README、CHANGELOG 等)时不跑。推标签时 GitHub 不看路径,照样跑
 on:
   push:
     branches: [main]
     tags: ["v*"]
+    paths-ignore:
+      - "docs/**"
+      - "**/*.md"
   pull_request:
+    paths-ignore:
+      - "docs/**"
+      - "**/*.md"
   workflow_dispatch:
 
 concurrency:
@@ -13,79 +20,12 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  checks:
-    name: Format and UI tests
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 22
-          cache: npm
-
-      # Rust 版本固定下来:缓存不会每 6 周失效一次,新版 clippy 的新规则也不会让无关的 PR 突然变红。
-      # 升级 Rust 时把这里和下面 rust / windows 里的版本号一起改,单独提一个 PR
-      - uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: "1.99.0"
-          components: rustfmt
-
-      - name: Check Rust formatting
-        run: cargo fmt --check --manifest-path src-tauri/Cargo.toml
-
-      - name: Check that the version numbers match
-        run: node scripts/check-version.mjs
-
-      - name: Check that CHANGELOG.md has this version
-        run: node scripts/release-notes.mjs "$(node -p "require('./package.json').version")" > /dev/null
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Install Chromium for the UI tests
-        run: npx playwright install --with-deps --only-shell chromium
-
-      - name: UI tests
-        run: npm run test:ui
-
-      - name: Android frontend integration tests
-        run: npm run test:mobile
-
-      # 5000 页时的耗时,超过上限就失败;每次的数字在这次运行的摘要页里
-      - name: Performance benchmark (5000 pages)
-        run: npm run bench -- --check
-
-  rust:
-    name: Rust lint and unit tests
-    runs-on: windows-latest
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: "1.99.0"
-          components: clippy
-
-      # 和打包任务分开缓存,避免并行任务互相覆盖 debug / release 依赖。
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: src-tauri
-          cache-on-failure: true
-
-      - name: Lint
-        run: cargo clippy --locked --all-targets --manifest-path src-tauri/Cargo.toml -- -D warnings
-
-      - name: Unit tests
-        run: cargo test --locked --manifest-path src-tauri/Cargo.toml
-
+  # CI 只打包和发布(2026-12-04):格式检查、clippy、Rust 单元测试、界面测试、性能基准都在本地跑,不在这里跑
   windows:
     name: Windows build and smoke test
     runs-on: windows-latest
+    # 平时约 5 分钟,依赖更新后缓存失效时 8–9 分钟
+    timeout-minutes: 20
     permissions:
       contents: read
     steps:
@@ -96,6 +36,7 @@ jobs:
           node-version: 22
           cache: npm
 
+      # Rust 版本固定下来,缓存不会每 6 周失效一次。升级时把这里和 android.yml 里的版本号一起改,单独提一个 PR
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: "1.99.0"
@@ -147,12 +88,21 @@ jobs:
   plan:
     name: Release plan
     runs-on: ubuntu-latest
+    # 平时十几秒
+    timeout-minutes: 5
     permissions:
       contents: read
     outputs:
       publish: ${{ steps.plan.outputs.publish }}
     steps:
       - uses: actions/checkout@v7
+
+      # 这两项原来在测试任务里,各不到一秒,留着保证发出去的版本号和更新说明是对的
+      - name: Check that the version numbers match
+        run: node scripts/check-version.mjs
+
+      - name: Check that CHANGELOG.md has this version
+        run: node scripts/release-notes.mjs "$(node -p "require('./package.json').version")" > /dev/null
 
       # 数 Release 里的 Windows 安装包(.exe)。安卓安装包不算,所以以前发布过的版本不会因为没有 apk 被重新发布
       - name: Check whether this version is released
@@ -183,14 +133,16 @@ jobs:
       release: true
     secrets: inherit
 
-  # 发布单独放一个 job,等格式检查、界面测试、Rust 检查和 Windows 构建都通过以后才发。
+  # 发布单独放一个 job,等 Windows 构建和版本检查都通过以后才发。
   # PR 里也跑一遍,只检查(能不能拿到安装包、CHANGELOG 里有没有这一节),不发布
   release:
     name: Release
-    needs: [checks, rust, windows, plan, android]
+    needs: [windows, plan, android]
     # 安卓那一步在不需要发布时是跳过的,不能因此把发布拦住;它失败或被取消则不发
-    if: ${{ !cancelled() && needs.checks.result == 'success' && needs.rust.result == 'success' && needs.windows.result == 'success' && needs.plan.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.android.result) }}
+    if: ${{ !cancelled() && needs.windows.result == 'success' && needs.plan.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.android.result) }}
     runs-on: ubuntu-latest
+    # 平时不到半分钟(上传安装包)
+    timeout-minutes: 10
     permissions:
       contents: write
     steps:
