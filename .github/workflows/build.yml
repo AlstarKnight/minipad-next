@@ -1,10 +1,17 @@
 name: Build
 
+# 只改了 docs/ 或 Markdown 文件(README、CHANGELOG 等)时不跑。推标签时 GitHub 不看路径,照样跑
 on:
   push:
     branches: [main]
     tags: ["v*"]
+    paths-ignore:
+      - "docs/**"
+      - "**/*.md"
   pull_request:
+    paths-ignore:
+      - "docs/**"
+      - "**/*.md"
   workflow_dispatch:
 
 concurrency:
@@ -16,6 +23,8 @@ jobs:
   checks:
     name: Format and UI tests
     runs-on: ubuntu-latest
+    # 平时 3–5 分钟
+    timeout-minutes: 10
     permissions:
       contents: read
     steps:
@@ -61,6 +70,8 @@ jobs:
   rust:
     name: Rust lint and unit tests
     runs-on: windows-latest
+    # 平时约 2 分钟,依赖更新后缓存失效时 6–8 分钟
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:
@@ -86,6 +97,8 @@ jobs:
   windows:
     name: Windows build and smoke test
     runs-on: windows-latest
+    # 平时约 5 分钟,依赖更新后缓存失效时 8–9 分钟
+    timeout-minutes: 20
     permissions:
       contents: read
     steps:
@@ -147,6 +160,8 @@ jobs:
   plan:
     name: Release plan
     runs-on: ubuntu-latest
+    # 平时十几秒
+    timeout-minutes: 5
     permissions:
       contents: read
     outputs:
@@ -191,6 +206,8 @@ jobs:
     # 安卓那一步在不需要发布时是跳过的,不能因此把发布拦住;它失败或被取消则不发
     if: ${{ !cancelled() && needs.checks.result == 'success' && needs.rust.result == 'success' && needs.windows.result == 'success' && needs.plan.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.android.result) }}
     runs-on: ubuntu-latest
+    # 平时不到半分钟(上传安装包)
+    timeout-minutes: 10
     permissions:
       contents: write
     steps:
