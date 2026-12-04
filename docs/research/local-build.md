@@ -11,7 +11,7 @@
 | Windows 安装包（setup.exe） | **能**（已验证） | 用 mingw 从 Linux 交叉编译（`x86_64-pc-windows-gnu`），打出 3.1 MB 的安装包；CI 那个是 3.0 MB |
 | Windows 免安装版 | **能**，但是两个文件 | `minipad-next.exe` 旁边要放 `WebView2Loader.dll`（CI 的免安装版是一个 exe） |
 | 和 CI 完全一样的 MSVC 版 | 当前环境不能 | 要用 cargo-xwin 从 `aka.ms`、`download.visualstudio.microsoft.com` 下载微软的运行库和 SDK，被网络策略挡住（未验证） |
-| Android 测试 APK（arm64） | **能**（已验证，只限「minipad-next」环境） | 打出 8.8 MB 的 APK（CI 的约 8.8 MB）。内置环境挡住 `dl.google.com`（SDK/NDK）打不了。**只能用临时密钥签名，不能覆盖手机上已装的正式版**，见下面「签名」 |
+| Android 测试 APK（arm64） | **能**（已验证，只限「minipad-next」环境） | 打出 8.8 MB 的 APK（CI 的约 8.8 MB），用环境里的发布密钥签名，证书和正式版一致，**能直接覆盖安装**，见下面「签名」。内置环境挡住 `dl.google.com`（SDK/NDK）打不了 |
 
 ## 和 CI 打出来的有什么不同
 
@@ -64,7 +64,7 @@ git checkout -- src-tauri/Cargo.toml
 
 ## Android：步骤（已验证，只能在「minipad-next」环境）
 
-2026-12-04 在「minipad-next」环境（放行 `dl.google.com`）里从 main cd05ad1 打出 `Minipad-Next-0.5.5-本地-android-arm64.apk`，8,841,902 字节；`apksigner verify` 通过，包名 `io.github.alstarknight.minipadnext`、版本 0.5.5（5005）、只含 `arm64-v8a`；CI 里的两项检查（启动图标不是 Tauri 占位图、清单里有分享入口 `android.intent.action.SEND`）也照做过，都通过。容器里没有 `/dev/kvm`，跑不了模拟器，所以没在设备上启动过。步骤和 `.github/workflows/android.yml` 一致，只有签名用临时密钥。
+2026-12-04 在「minipad-next」环境（放行 `dl.google.com`）里从 main cd05ad1 打出 `Minipad-Next-0.5.5-本地-android-arm64.apk`，8,841,900 字节；`apksigner verify` 通过，包名 `io.github.alstarknight.minipadnext`、版本 0.5.5（5005）、只含 `arm64-v8a`；CI 里的两项检查（启动图标不是 Tauri 占位图、清单里有分享入口 `android.intent.action.SEND`）也照做过，都通过。容器里没有 `/dev/kvm`，跑不了模拟器，所以没在设备上启动过。步骤和 `.github/workflows/android.yml` 一致，签名用环境里的发布密钥（见下面「签名」）。
 
 新容器第一次要装工具（约 1 分钟，装一次就行）：
 
@@ -109,20 +109,22 @@ node -e '
 # Maven Central 会对这个环境回 429（限流），失败就再跑；已下载的依赖有缓存，每次能多下一批
 for i in $(seq 1 12); do npm run android:build && break; done
 
-# 用临时密钥签名（第一次会生成密钥库，之后复用同一个）
-ks=/tmp/minipad-local-test.jks
-[ -f "$ks" ] || keytool -genkeypair -noprompt -keystore "$ks" -storepass android -keypass android \
-  -alias minipad-local-test -keyalg RSA -keysize 2048 -validity 365 \
-  -dname "CN=Minipad Local Test, O=Minipad Next, C=US"
+# 用发布密钥签名。密钥来自环境的四个密钥变量（和 CI 的仓库密钥同名）：
+#   ANDROID_KEYSTORE_BASE64、ANDROID_KEYSTORE_PASSWORD、ANDROID_KEY_ALIAS、ANDROID_KEY_PASSWORD
+# 密钥库只解码进管道（<(...)），不落盘；密码用 env: 传，不出现在命令行和日志里。不要 echo 这些变量。
 bt=$ANDROID_HOME/build-tools/36.0.0
 unsigned="$(find src-tauri/gen/android/app/build/outputs/apk -iname '*release*unsigned*.apk' -print -quit)"
 "$bt/zipalign" -f -P 16 4 "$unsigned" /tmp/minipad-aligned.apk
-"$bt/apksigner" sign --ks "$ks" --ks-key-alias minipad-local-test --ks-pass pass:android --key-pass pass:android \
+"$bt/apksigner" sign --ks <(printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d) --ks-key-alias "$ANDROID_KEY_ALIAS" \
+  --ks-pass env:ANDROID_KEYSTORE_PASSWORD --key-pass env:ANDROID_KEY_PASSWORD \
   --out /tmp/minipad-next-arm64-local.apk /tmp/minipad-aligned.apk
-"$bt/apksigner" verify /tmp/minipad-next-arm64-local.apk
+# 证书 SHA-256 必须是 79201f89186fd6669213818bec17e0f001aa4d41b674581c66e7624b9ad20c87（和正式版一样）
+"$bt/apksigner" verify --print-certs /tmp/minipad-next-arm64-local.apk | grep 'certificate SHA-256'
 ```
 
 产物：`/tmp/minipad-next-arm64-local.apk`，给 Alstar 时复制到 `/mnt/project-files/minipad-next/本地构建测试/`，改名为 `Minipad-Next-<版本>-本地-android-arm64.apk`。
+
+环境里没有这四个变量时（比如换了别的环境），只能照 `android.yml` 里的办法用 `keytool -genkeypair` 生成临时密钥签名，这样的包不能覆盖正式版，交给 Alstar 时要写明。
 
 耗时（4 核）：
 
@@ -138,12 +140,12 @@ unsigned="$(find src-tauri/gen/android/app/build/outputs/apk -iname '*release*un
 
 **Maven Central 限流**：Gradle 从 `repo.maven.apache.org` 下载依赖时，这个环境的出口 IP 经常收到 `429 Too Many Requests`（Cloudflare 回的，不是代理），每次只有几个文件失败，换个文件又能下。调大 Gradle 自带的下载重试次数也没用（失败得一样快），所以只能整条命令重跑。`services.gradle.org`、`maven.google.com` 没遇到问题。另一个办法是让 Gradle 改走 Google 的 Maven Central 镜像（`maven-central.storage-download.googleapis.com/maven2/`，试过能下载同一个文件），要在 `~/.gradle/init.d/` 放一个初始化脚本，这次没做（未验证）。
 
-**签名（最大的限制）**：
+**签名**：
 
-- 本地没有 Alstar 的发布密钥，只能用临时密钥签名。手机上装的 Minipad 是用发布密钥签的，签名不同，**系统不让覆盖安装**，只能先卸载，**卸载会删掉手机里没同步的笔记**。
-- 临时密钥只在当前容器里。换一个线程（新容器）会生成新的临时密钥，所以不同线程打的本地 APK 之间也不能互相覆盖，每次都要先卸载。
-- 想直接覆盖安装，要把签名密钥放进环境（作为密钥变量），这件事要 Alstar 决定，线程不能自己动密钥（Drive 里的 keys 绝对不能碰）。
-- 在那之前，本地 APK 适合装在没装过 Minipad 的手机或模拟器上试，或者 Alstar 先把笔记同步到 WebDAV 再卸载重装。
+- 2026-12-04 Alstar 把发布密钥放进了「minipad-next」环境（上面四个变量）。用它签的本地 APK 和正式版证书一致（实测：本地包和 GitHub Release v0.5.5 的 APK，证书 SHA-256 都是 `79201f89…ad20c87`，`CN=Minipad Next, O=AlstarKnight`），所以**可以直接覆盖安装手机上的 Minipad**，不用卸载。
+- 覆盖安装还要求版本号不低于手机上已装的：本地包的 versionCode 来自 `package.json` 的版本（0.5.5 → 5005）。手机上如果装过更新版本的测试包，旧版本的本地包会被系统当成降级拒绝。
+- 密钥只从环境变量读：不打印、不写进文件、不提交，日志里也不能出现。Drive 里的 keys 绝对不能碰。
+- 没有这四个变量时用临时密钥签名，签名不同，**系统不让覆盖安装**，只能先卸载，**卸载会删掉手机里没同步的笔记**。
 
 ## 另一个办法：在 Alstar 的 Windows 电脑上打（未验证）
 
@@ -153,5 +155,5 @@ unsigned="$(find src-tauri/gen/android/app/build/outputs/apk -iname '*release*un
 
 - 建议流程：线程改完 → 本地跑全部测试（见项目记忆）→ 本地打 Windows 包，改到手机端时再打 APK → 放进 `本地构建测试/` 给 Alstar → Alstar 测好 → 开 PR，CI 打一次正式包 → 合并、发布。
 - 每个线程的容器是临时的，新线程要重新装工具和首次编译：Windows 大约多花 6–7 分钟；Android 至少多花 4–5 分钟，遇到 Maven Central 限流会更久。
-- 在签名的事定下来之前，本地 APK 不能覆盖手机上的正式版；要直接装到 Alstar 手机上替换旧版的，还是用 CI 的 PR 测试包或正式发布的 APK。
+- 「minipad-next」环境里有发布密钥，本地 APK 可以直接覆盖手机上的正式版，改手机端时不用再等 CI 的 PR 测试包。
 - 本地包和 CI 包工具链不同，Windows 上极少数情况可能表现不一样（比如和 C 运行库有关的问题）；发布前以 CI 的 PR 包为准。
