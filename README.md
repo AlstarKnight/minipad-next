@@ -41,7 +41,7 @@ Android 版提供与桌面版共用的 Markdown 编辑器，0.4.5 起新增可�
 ## 一、下载安装
 
 - **正式版本**:在 [Releases](https://github.com/AlstarKnight/minipad-next/releases) 页面下载 `Minipad-Next-版本号-setup.exe`(安装版)或 `Minipad-Next-版本号-portable.exe`(免安装,直接运行)。安卓版是同一个 Release 里的 `Minipad-Next-版本号-android-arm64.apk`(仅 arm64 手机;需要仓库配置了固定签名密钥,没配置时 Release 里不会有这个文件)。
-- **最新构建**:每次推送代码后,[Actions](https://github.com/AlstarKnight/minipad-next/actions/workflows/build.yml) 里对应那次运行的页面底部有 `minipad-next-windows` 压缩包,里面是同样的两个文件(需要登录 GitHub 才能下载)。
+- **最新构建**:每个 Pull Request 和推送到 main 的构建(只改 `docs/` 或 `.md` 文件的不会触发),[Actions](https://github.com/AlstarKnight/minipad-next/actions/workflows/build.yml) 里对应那次运行的页面底部有 `minipad-next-windows` 压缩包,里面是同样的两个文件,另有一份单独的 `Minipad-Next-版本号-setup.exe`;涉及安卓的 PR 在 Android prototype 那次运行里有测试用 APK(需要登录 GitHub 才能下载)。
 
 程序没有数字签名,第一次运行时 Windows 可能提示“已保护你的电脑”,点“更多信息”再点“仍要运行”即可。
 
@@ -617,14 +617,16 @@ npm run build
 ```powershell
 cargo test --manifest-path src-tauri/Cargo.toml       # 单元测试:文件名、编码识别、笔记本、备份、贴边计算、设置等
 npm run test:ui                                       # 界面测试:在浏览器里用模拟后端操作界面
-npm run bench                                         # 性能基准:5000 页时换页、新建、搜索等操作,17 万字的长页面换过去和打字各要多久(加 -- --check 时超过上限就失败,CI 用)
+npm run bench                                         # 性能基准:5000 页时换页、新建、搜索等操作,17 万字的长页面换过去和打字各要多久(加 -- --check 时超过上限就失败)
 cargo fmt --check --manifest-path src-tauri/Cargo.toml                            # 代码格式
 cargo clippy --all-targets --manifest-path src-tauri/Cargo.toml -- -D warnings    # 代码检查
 ```
 
+GitHub Actions 不再跑这些检查,推送前请在本地跑一遍;界面由人工试用安装包验证。
+
 界面测试用 [Playwright](https://playwright.dev) 驱动 Chromium,第一次运行前需要装一次浏览器:`npx playwright install chromium`。
 
-`scripts/smoke-test.ps1` 是 Windows 冒烟测试,会删掉本机 `%APPDATA%` 里的 Minipad Next 设置和笔记,所以平时只在 GitHub Actions 上自动运行。确实要在一台测试机上跑的话,加上 `-Force`:
+`scripts/smoke-test.ps1` 是 Windows 冒烟测试,会删掉本机 `%APPDATA%` 里的 Minipad Next 设置和笔记,所以平时只在 GitHub Actions 的 Windows 构建里自动运行。确实要在一台测试机上跑的话,加上 `-Force`:
 
 ```powershell
 pwsh scripts/smoke-test.ps1 -Exe src-tauri/target/release/minipad-next.exe -Force
@@ -655,15 +657,16 @@ npx tauri build --target x86_64-pc-windows-gnu
 
 ## 四、自动构建和发布
 
-`.github/workflows/build.yml` 会在推送到 main、推送 `v` 开头的标签和每个 Pull Request 时并行运行三组任务,也支持手动触发:
+`.github/workflows/build.yml` 只负责打包和发布,会在推送到 main、推送 `v` 开头的标签和每个 Pull Request 时运行,也支持手动触发。只改 `docs/` 或 `.md` 文件时不会触发;同一分支上有新的运行时,PR 里还没跑完的旧运行会被取消。任务都有超时上限:
 
-- 在 Linux 机器上检查 Rust 代码格式,核对各处的版本号和 CHANGELOG,并跑界面测试;
-- 在 Windows 机器上用 clippy 检查代码(有警告就算失败),跑单元测试;
-- 在另一台 Windows 机器上构建安装包和免安装版,真正启动程序做冒烟测试:窗口能不能出来、前端能不能读写笔记、全局热键、贴边隐藏、从 0.1.x 升级时的数据搬迁、空笔记本自动补一页、每日备份、重复启动只保留一个;最后把两个 exe 上传成这次运行的构建结果(minipad-next-windows),另外单独上传一份只有安装版的 `Minipad-Next-版本号-setup.exe`(不打成 zip),测试时直接下这个。
+- 在 Windows 机器上构建安装包和免安装版,真正启动程序做冒烟测试:窗口能不能出来、前端能不能读写笔记、全局热键、贴边隐藏、从 0.1.x 升级时的数据搬迁、空笔记本自动补一页、每日备份、重复启动只保留一个;最后把两个 exe 上传成这次运行的构建结果(minipad-next-windows),另外单独上传一份只有安装版的 `Minipad-Next-版本号-setup.exe`(不打成 zip),测试时直接下这个;
+- 在 Linux 机器上核对各处的版本号和 CHANGELOG,并判断这个版本是否需要发布(发布计划)。
 
-Rust 检查和打包各自缓存依赖,失败时也保留已编译的依赖,方便修复后重跑。界面测试只下载所需的 Chromium 无头版本。PR 和正式发布使用相同的编译参数,PR 也会生成可下载的测试安装包。三组任务全部通过后才进入发布检查;PR 只检查安装包和发布说明,不会发布 Release。
+`.github/workflows/android.yml`(Android prototype)只在 PR 改到会进入 APK 的文件时运行,生成一个用固定密钥签名的 arm64 测试 APK(`minipad-next-arm64-test.apk`)。
 
-要发布新版本:把 `package.json`、`package-lock.json`、`src-tauri/Cargo.toml`、`src-tauri/Cargo.lock` 里的版本号改好(`src-tauri/tauri.conf.json` 直接用 `package.json` 里的版本号,不用改;这几处对不上时构建会失败),在 `CHANGELOG.md` 加上 `## 版本号` 这一节,然后合并到 main。三组 CI 任务全部通过后,如果这个版本还没有发布,会自动建标签 `v版本号`、发布 Release,并附上安装版和免安装版(以及安卓安装包,见下),Release 的说明就是 CHANGELOG 里这个版本的那一节。安卓安装包只在要发布 Release 时才构建,使用仓库 Actions secrets 里的 `ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD` 签名,这样新版能直接覆盖安装旧版;这四项都没配置时会跳过 apk、只发 Windows 安装包(不会用临时密钥签名后发出去),已经发布过的版本不会因为缺 apk 被重新发布(缺的 apk 可以手动补传)。已经发布过的版本不会重复发布;上次发布到一半失败了(比如上传安装包出错),重新运行这次构建就会补上。
+Rust 格式和 clippy、cargo 测试、界面测试、性能基准、WebDAV 联调都不在 Actions 里跑,由开发时在本地跑,界面由人工试用。打包缓存依赖,失败时也保留已编译的依赖。PR 和正式发布使用相同的编译参数,PR 也会生成可下载的测试安装包。合并到 main 后,打包和发布计划都通过才进入发布;PR 只检查安装包和发布说明,不会发布 Release。
+
+要发布新版本:把 `package.json`、`package-lock.json`、`src-tauri/Cargo.toml`、`src-tauri/Cargo.lock` 里的版本号改好(`src-tauri/tauri.conf.json` 直接用 `package.json` 里的版本号,不用改;这几处对不上时构建会失败),在 `CHANGELOG.md` 加上 `## 版本号` 这一节,然后合并到 main。构建和发布计划通过后,如果这个版本还没有发布,会自动建标签 `v版本号`、发布 Release,并附上安装版和免安装版(以及安卓安装包,见下),Release 的说明就是 CHANGELOG 里这个版本的那一节。安卓安装包只在要发布 Release 时才构建,使用仓库 Actions secrets 里的 `ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD` 签名,这样新版能直接覆盖安装旧版;这四项都没配置时会跳过 apk、只发 Windows 安装包(不会用临时密钥签名后发出去),已经发布过的版本不会因为缺 apk 被重新发布(缺的 apk 可以手动补传)。已经发布过的版本不会重复发布;上次发布到一半失败了(比如上传安装包出错),重新运行这次构建就会补上。
 
 `CHANGELOG.md` 里没有这个版本的那一节时,构建会失败,提醒你补上。想手动发布也可以:推送一个 `v` 开头的标签,或者在 GitHub 的 Releases 页面点“Draft a new release”新建标签再发布,构建通过后同样会附上安装包。
 
@@ -689,7 +692,8 @@ minipad-next/
 │  ├─ ui.test.mjs            界面测试
 │  └─ pagelinks.test.mjs     页面链接和拼音匹配的单元测试
 ├─ .github/workflows/
-│  └─ build.yml              自动构建、测试、发布
+│  ├─ build.yml              打包、发布(Windows 安装包、签名 APK、Release)
+│  └─ android.yml            PR 里生成安卓测试 APK
 ├─ .github/dependabot.yml    每月检查 npm、Cargo、GitHub Actions 依赖的新版本并提 PR
 ├─ src/                      前端界面(纯 HTML/CSS/JS,不需要打包器)
 │  ├─ index.html
