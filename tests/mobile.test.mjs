@@ -1891,9 +1891,8 @@ test("inline calc on the phone: off at first, then typing = writes the result", 
 });
 
 // ---------- 0.5.4 简洁布局(方案 A):顶栏一行、正文、一行工具栏;抽屉是目录树;顶栏「更多」;外观里的「界面布局」 ----------
-// 0.5.9 起简洁布局默认是新的样子(标题在正文上方、整条底栏、两行的抽屉底部);这些测试测的是 0.5.8 的摆法,
-// 现在是「界面布局」里的另一个选项,所以显式选上它
-const CLEAN = { ui: "starry", layout: "clean", title_place: "header", read_bar: "capsule", drawer_foot: "rows" };
+// 0.5.9 起简洁布局是照 Gemini 改版的样子(标题在正文上方、整条底栏、抽屉底部一行),0.5.8 的摆法不再保留
+const CLEAN = { ui: "starry", layout: "clean" };
 const visible = (page, selector) => page.locator(selector).first().evaluate((e) => e.getClientRects().length > 0 && getComputedStyle(e).visibility !== "hidden");
 async function turnOnSync(page) {
   await page.click("#open-more");
@@ -2053,7 +2052,7 @@ test("clean: the drawer is one notebook/page tree; long press, sorting, new page
     await page.click("#open-drawer");
     const rows = () => page.$$eval("#notes-list button", (bs) => bs.map((b) => b.className + ":" + b.textContent));
     await page.waitForFunction(() => document.querySelectorAll("#notes-list .tree-book").length === 2);
-    assert.deepEqual(await rows(), ["tree-book open:⌄默认笔记本2", "tree-page active:一", "tree-page:二", "tree-new:＋ 新建页面", "tree-book:›工作1"]);
+    assert.deepEqual(await rows(), ["tree-book open:▾默认笔记本2", "tree-page active:一", "tree-page:二", "tree-new:＋ 新建页面", "tree-book:▸工作1"]);
     for (const gone of [".books-section", ".page-section > .section-heading", ".sync-section", ".drawer-actions", ".drawer-footnote", ".search-wrap", "#close-drawer"]) {
       assert.equal(await visible(page, gone), false, gone + " is gone");
     }
@@ -2068,7 +2067,7 @@ test("clean: the drawer is one notebook/page tree; long press, sorting, new page
     await page.locator("#notes-list .tree-book").filter({ hasText: "工作" }).click();
     await page.waitForFunction(() => document.getElementById("page-title").textContent === "周报");
     assert.equal(await page.locator("#mobile-drawer").isVisible(), true);
-    assert.deepEqual(await rows(), ["tree-book:›默认笔记本2", "tree-book open:⌄工作1", "tree-page active:周报", "tree-new:＋ 新建页面"]);
+    assert.deepEqual(await rows(), ["tree-book:▸默认笔记本2", "tree-book open:▾工作1", "tree-page active:周报", "tree-new:＋ 新建页面"]);
     await page.click("#notes-list .tree-new");
     await answerDialog(page, "月报");
     await page.waitForFunction(() => document.getElementById("page-title").textContent === "月报");
@@ -2097,9 +2096,10 @@ test("clean: the drawer is one notebook/page tree; long press, sorting, new page
     await page.click("#tree-add-book");
     await answerDialog(page, "读书");
     await page.waitForFunction(() => document.getElementById("meta-book").textContent === "读书");
-    // 底部三行:同步、明暗、设置
-    assert.equal(await page.locator("#drawer-sync-text").textContent(), "未开启");
-    await page.click('#drawer-theme-mini [data-theme-choice="dark"]');
+    // 底部一行:同步、明暗、设置
+    assert.equal(await page.locator("#drawer-sync-text").textContent(), "同步未开启");
+    await page.click("#drawer-theme-btn");
+    await page.click('#ctx [data-act="dark"]');
     assert.equal(await rootAttr(page, "data-theme"), "dark");
     await page.click("#drawer-open-settings");
     assert.equal(await page.locator("#mobile-settings").isVisible(), true);
@@ -2170,15 +2170,15 @@ test("clean: every 界面布局 setting takes effect, and 经典 brings back the
     await set('#look-sync-place [data-sync-place="top"]');
     assert.equal(await page.locator(".app-header #sync-box + #open-more").count(), 1, "the sync button sits left of ⋯");
     await page.click("#mode-icon");
-    assert.deepEqual(await page.locator("#read-capsule > *:not([hidden])").evaluateAll((n) => n.map((e) => e.id)), ["new-page"]);
+    assert.deepEqual(await page.locator("#read-capsule > *:not([hidden])").evaluateAll((n) => n.map((e) => e.id)), ["island-drawer", "new-page", "island-edit"]);
     await set('#look-new-page [data-new-page="fab"]');
-    assert.equal(await visible(page, "#read-capsule"), false, "no capsule left");
+    assert.deepEqual(await page.locator("#read-capsule > *:not([hidden])").evaluateAll((n) => n.map((e) => e.id)), ["island-drawer", "island-edit"]);
     assert.equal(await rootAttr(page, "data-fab"), "");
     assert.equal(await page.locator("#new-page").evaluate((b) => getComputedStyle(b).position), "fixed");
     await set('#look-sync-place [data-sync-place="bottom"]');
     const fab = await page.locator("#new-page").boundingBox();
     const capsule = await page.locator("#read-capsule").boundingBox();
-    assert.ok(fab.y + fab.height <= capsule.y, "the round button steps above the capsule with the sync button");
+    assert.ok(fab.y + fab.height <= capsule.y, "the round button steps above the bottom bar");
     await set('#look-new-page [data-new-page="off"]');
     assert.equal(await visible(page, "#new-page"), false);
     await set('#look-drawer-tree [data-drawer-tree="current"]');
@@ -2186,7 +2186,7 @@ test("clean: every 界面布局 setting takes effect, and 经典 brings back the
     await page.click("#refresh");
     await set('#look-header-meta [data-header-meta="full"]');
     await page.click("#open-drawer");
-    assert.deepEqual(await page.locator("#notes-list .tree-book").allTextContents(), ["⌄默认笔记本2"], "only the current notebook");
+    assert.deepEqual(await page.locator("#notes-list .tree-book").allTextContents(), ["▾默认笔记本2"], "only the current notebook");
     await page.click("#drawer-backdrop", { position: { x: 370, y: 300 } });
     await page.click("#header-meta");
     assert.deepEqual(await page.locator("#ctx button").allTextContents(), ["✓ 默认笔记本（2）", "工作（1）"]);
@@ -2211,12 +2211,8 @@ test("clean: every 界面布局 setting takes effect, and 经典 brings back the
     await page.click("#open-settings");
     assert.equal(await page.locator('#look-sync-place [data-sync-place="top"]').isDisabled(), true);
     assert.equal(await page.locator('#look-new-page [data-new-page="fab"]').isDisabled(), false);
-    // 0.5.9 的几项也只给简洁布局用
-    for (const only of ['#look-title-place [data-title-place="body"]', '#look-outline [data-outline-place="more"]', '#look-read-bar [data-read-bar="bar"]',
-      '#look-drawer-foot [data-drawer-foot="compact"]', "#look-h2-bar", "#look-settings-tabs"]) assert.equal(await page.locator(only).isDisabled(), true, only);
     await page.click('#look-layout [data-layout-choice="clean"]');
     assert.equal(await page.locator('#look-sync-place [data-sync-place="top"]').isDisabled(), false);
-    assert.equal(await page.locator("#look-h2-bar").isDisabled(), false);
     assert.deepEqual(errors, []);
   } finally { await context.close(); }
 });
@@ -2258,7 +2254,7 @@ test("clean: long titles and names wrap instead of being cut off", async () => {
     await page.locator(`#notes-list button[data-page="${long}"]`).click();
     await page.waitForFunction((n) => document.getElementById("page-title").textContent === n, long);
     const fits = (selector) => page.locator(selector).first().evaluate((e) => e.scrollWidth <= e.clientWidth && getComputedStyle(e).textOverflow !== "ellipsis" && e.getBoundingClientRect().height > 30);
-    assert.equal(await fits("#page-title"), true, "the header title wraps");
+    assert.equal(await fits("#doc-hero-title"), true, "the title above the text wraps");
     await page.click("#open-drawer");
     assert.equal(await fits(`#notes-list button[data-page="${long}"] span`), true, "the tree row wraps");
     assert.equal(await fits("#notes-list .tree-book:last-of-type span:not(.book-mark)"), true, "the notebook name wraps");
@@ -2266,9 +2262,8 @@ test("clean: long titles and names wrap instead of being cut off", async () => {
   } finally { await context.close(); }
 });
 
-// ---------- 0.5.9 手机端改版:简洁布局默认的新样子(正文上方的大标题、整条底栏、页面大纲、二级标题色条、两行的抽屉底部、
-// 外观设置的分组标签),每一项都能在「界面布局」里换回 0.5.8 的样子 ----------
-const REDESIGN = { ui: "starry", layout: "clean" };
+// ---------- 0.5.9 手机端改版(照 Gemini 的改版):正文上方的大标题、整条底栏、页面大纲、二级标题色条、
+// 照 Gemini 重做的抽屉、外观设置的分组标签;0.5.8 的摆法不再保留 ----------
 const OUTLINE_PAGE = "# 标题\n\n第一段\n\n## 第二部分 **加粗** 和 `代码` 还有 [链接](https://example.com)\n\n" + "正文 ".repeat(200)
   + "\n\n### 小节\n\n更多\n\n## 第三部分\n\n" + "继续 ".repeat(300) + "\n\n## 最后\n\n结尾";
 const lookSaved = (page) => page.evaluate(() => JSON.parse(localStorage.getItem("minipad-mobile-look")));
@@ -2292,7 +2287,7 @@ async function openPage(page, name) {
 
 test("0.5.9: the page title sits above the text; scrolled past, it floats below the header and the text does not jump", async () => {
   const long = "旅行计划 · 京都五日游行程安排，清水寺、伏见稻荷、岚山和金阁寺，标题再长也要完整显示";
-  const { context, page, errors } = await open({ look: REDESIGN });
+  const { context, page, errors } = await open({ look: CLEAN });
   try {
     await page.evaluate(([name, content]) => window.__mobileTest.disk[0].notes.push({ name, content, unreadable: false }), [long, OUTLINE_PAGE]);
     await page.click("#refresh");
@@ -2337,20 +2332,12 @@ test("0.5.9: the page title sits above the text; scrolled past, it floats below 
     assert.equal(await visible(page, "#meta-book"), true);
     await pickSetting(page, '#look-header-meta [data-header-meta="off"]');
     assert.equal(await visible(page, "#header-meta"), false);
-    // 「顶栏」:0.5.8 的样子,标题回到顶栏(完整换行),正文上方没有大标题
-    await pickSetting(page, '#look-title-place [data-title-place="header"]');
-    assert.equal(await visible(page, "#page-title"), true);
-    assert.equal(await wraps(page, "#page-title"), true);
-    assert.equal(await visible(page, "#doc-hero"), false);
-    await page.evaluate(() => { document.getElementById("page").scrollTop = 400; });
-    assert.equal(await visible(page, "#scroll-title-text"), false);
-    assert.equal((await lookSaved(page)).title_place, "header");
     assert.deepEqual(errors, []);
   } finally { await context.close(); }
 });
 
 test("0.5.9: the outline lists this page's headings, marks the current one and scrolls to the one tapped; a source page uses its own text", async () => {
-  const { context, page, errors } = await open({ look: REDESIGN });
+  const { context, page, errors } = await open({ look: CLEAN });
   try {
     await page.evaluate((c) => { window.__mobileTest.disk[0].notes[0].content = c; }, OUTLINE_PAGE);
     await page.click("#refresh");
@@ -2404,24 +2391,12 @@ test("0.5.9: the outline lists this page's headings, marks the current one and s
     await page.click("#open-outline");
     assert.deepEqual(await page.locator("#outline-list").textContent(), "这一页没有标题");
     await page.click("#close-outline");
-    // 放在「更多」里、不显示
-    await pickSetting(page, '#look-outline [data-outline-place="more"]');
-    assert.equal(await visible(page, "#open-outline"), false);
-    await page.click("#open-more");
-    await page.click("#more-outline");
-    assert.equal(await page.locator("#outline-sheet").isVisible(), true);
-    await page.click("#close-outline");
-    await pickSetting(page, '#look-outline [data-outline-place="off"]');
-    await page.click("#open-more");
-    assert.equal(await visible(page, "#more-outline"), false);
-    assert.equal(await visible(page, "#open-outline"), false);
-    assert.equal((await lookSaved(page)).outline_button, "off");
     assert.deepEqual(errors, []);
   } finally { await context.close(); }
 });
 
 test("0.5.9: the bottom bar follows 新建页面按钮 and 同步按钮位置, its 编辑 button follows the page, and it has no shadow or fixed colours", async () => {
-  const { context, page, errors } = await open({ look: { ...REDESIGN, ui: "classic" } });
+  const { context, page, errors } = await open({ look: { ...CLEAN, ui: "classic" } });
   try {
     const kids = () => page.locator("#read-capsule > *:not([hidden])").evaluateAll((n) => n.map((e) => e.id));
     const editLabel = () => page.locator("#island-edit span").textContent();
@@ -2473,14 +2448,9 @@ test("0.5.9: the bottom bar follows 新建页面按钮 and 同步按钮位置, i
     assert.ok(fab.y + fab.height <= (await page.locator("#read-capsule").boundingBox()).y, "the round button steps above the bar");
     await pickSetting(page, '#look-new-page [data-new-page="off"]');
     assert.equal(await visible(page, "#new-page"), false);
-    // 右下角胶囊:0.5.8 的样子,里面什么也没有就不显示
-    await pickSetting(page, '#look-read-bar [data-read-bar="capsule"]');
-    assert.equal(await visible(page, "#read-capsule"), false, "an empty capsule is not shown");
+    assert.deepEqual(await kids(), ["island-drawer", "island-edit"]);
     await pickSetting(page, '#look-sync-place [data-sync-place="bottom"]');
-    assert.deepEqual(await kids(), ["sync-box"]);
-    await pickSetting(page, '#look-read-bar [data-read-bar="bar"]');
     assert.deepEqual(await kids(), ["island-drawer", "sync-box", "island-edit"]);
-    assert.equal((await lookSaved(page)).read_bar, "bar");
     // 空笔记本:「编辑」灰掉、点了没反应,「笔记」照样能用
     await page.evaluate(() => window.__mobileTest.disk.push({ name: "空的", notes: [] }));
     await page.click("#refresh");
@@ -2508,8 +2478,8 @@ test("0.5.9: the bottom bar follows 新建页面按钮 and 同步按钮位置, i
   } finally { await context.close(); }
 });
 
-test("0.5.9: 二级标题 keep bold, code and links in the line of text, with a colour bar in front that the switch turns off", async () => {
-  const { context, page, errors } = await open({ look: REDESIGN });
+test("0.5.9: 二级标题 keep bold, code and links in the line of text, with a colour bar in front", async () => {
+  const { context, page, errors } = await open({ look: CLEAN });
   try {
     await page.evaluate(() => { window.__mobileTest.disk[0].notes[0].content = "## 这是一个很长很长的二级标题，里面有 **加粗** `代码` [一个链接](https://example.com) ，后面还有很多很多文字要换行"; });
     await page.click("#refresh");
@@ -2525,53 +2495,105 @@ test("0.5.9: 二级标题 keep bold, code and links in the line of text, with a 
     const bar = () => h2.evaluate((e) => getComputedStyle(e, "::before").content);
     assert.equal(await bar(), '""', "the colour bar is there");
     assert.equal(await h2.evaluate((e) => getComputedStyle(e, "::before").position), "absolute");
-    await pickSetting(page, "#look-h2-bar");
-    assert.equal(await bar(), "none");
-    assert.equal((await lookSaved(page)).h2_bar, false);
-    await pickSetting(page, "#look-h2-bar");
-    assert.equal(await bar(), '""');
     await pickSetting(page, '#look-layout [data-layout-choice="classic"]');
     assert.equal(await bar(), "none", "the classic layout keeps the 0.5.2 headings");
     assert.deepEqual(errors, []);
   } finally { await context.close(); }
 });
 
-test("0.5.9: the drawer foot is two rows that fit (sync; 明暗 and 设置 side by side), or the three rows of 0.5.8", async () => {
-  const { context, page, errors } = await open({ look: REDESIGN });
+test("0.5.9: the drawer follows Gemini's design and keeps every function: logo, 排序 and ＋ 笔记本 with words, bold notebooks with a count badge, one foot row that fits", async () => {
+  const { context, page, errors } = await open({ look: CLEAN });
   try {
     await page.evaluate(() => { window.__mobileTest.webdavLast = new Date(Date.now() - 2 * 60_000).toLocaleString("sv-SE"); });
     await turnOnSync(page);
     await page.waitForFunction(() => document.getElementById("refresh").dataset.sync === "synced");
     await page.click("#open-drawer");
-    const rows = async () => Promise.all(["#sync-foot", ".foot-theme", ".foot-settings"].map(async (s) => (await page.locator(s).boundingBox())));
-    let [sync, theme, settings] = await rows();
-    assert.ok(Math.abs(theme.y - settings.y) < 1 && theme.x + theme.width <= settings.x, "明暗 and 设置 share the second row");
-    assert.ok(sync.y + sync.height <= theme.y + 1, "sync has the first row");
-    // 都放得下:没有挤成一个字一行
-    const fit = await page.evaluate(() => {
-      const foot = document.querySelector(".drawer-foot");
-      const line = (s) => { const r = document.querySelector(s).getClientRects(); return r.length === 1 && r[0].height < 24; };
-      return { overflow: foot.scrollWidth > foot.clientWidth, text: line("#drawer-sync-text"), settings: line("#drawer-open-settings span") };
+    // 顶上:应用标志、「我的笔记」、🔍;目录树顶上的「⇅ 排序」「＋ 笔记本」带字
+    assert.equal(await visible(page, ".drawer-logo"), true);
+    assert.equal(await page.locator(".drawer-top h2").textContent(), "我的笔记");
+    assert.deepEqual(await page.locator(".tree-heading button").allTextContents(), ["排序", "笔记本"]);
+    // 笔记本那一行加粗,页数是带底色的小标
+    const book = await page.locator("#notes-list .tree-book").first().evaluate((b) => {
+      const count = getComputedStyle(b.querySelector(".tree-count"));
+      return { bold: Number(getComputedStyle(b).fontWeight) >= 600, badge: count.backgroundColor !== "rgba(0, 0, 0, 0)" && parseFloat(count.borderRadius) >= 9 };
     });
-    assert.deepEqual(fit, { overflow: false, text: true, settings: true });
+    assert.deepEqual(book, { bold: true, badge: true });
+    // 底部一行:同步小条、明暗、设置。390、360、320 宽都放得下;「· 2 分钟前」放不下时整段换到下一行,不截断
+    for (const width of [390, 360, 320]) {
+      await page.setViewportSize({ width, height: 740 });
+      const foot = await page.evaluate(() => {
+        const box = (s) => document.querySelector(s).getBoundingClientRect();
+        const [sync, theme, settings] = ["#sync-foot", "#drawer-theme-btn", "#drawer-open-settings"].map(box);
+        const mid = (r) => r.top + r.height / 2;
+        const text = document.getElementById("drawer-sync-text");
+        return {
+          oneRow: Math.abs(mid(sync) - mid(theme)) < 2 && Math.abs(mid(theme) - mid(settings)) < 2 && sync.right <= theme.left && theme.right <= settings.left,
+          overflow: document.querySelector(".drawer-foot").scrollWidth > document.querySelector(".drawer-foot").clientWidth,
+          pieces: [...text.children].map((s) => s.getClientRects().length),
+          lines: Math.round(text.getBoundingClientRect().height / parseFloat(getComputedStyle(text).lineHeight)),
+        };
+      });
+      assert.deepEqual([foot.oneRow, foot.overflow, foot.pieces], [true, false, [1, 1]], String(width));
+      if (width === 390) assert.equal(foot.lines, 1, "the sync state is one line at 390");
+    }
+    await page.setViewportSize({ width: 390, height: 740 });
     assert.equal(await page.locator("#drawer-sync-text").textContent(), "已同步 · 2 分钟前");
-    assert.equal(await visible(page, "#sync-foot #mobile-sync-now"), true);
-    await page.click('#drawer-theme-mini [data-theme-choice="dark"]');
+    // 同步开着时小条右边是立即同步;点小条打开同步设置
+    const syncs = await page.evaluate(() => window.__mobileTest.syncCalls || 0);
+    await page.click("#sync-foot #mobile-sync-now");
+    await page.waitForFunction((n) => (window.__mobileTest.syncCalls || 0) > n, syncs);
+    await page.click("#drawer-sync-open");
+    assert.equal(await page.locator("#mobile-webdav-settings").isVisible(), true);
+    await page.click("#close-sync-settings");
+    // 明暗:图标是现在选的;点了在按钮上方弹出三个选项
+    await page.click("#open-drawer");
+    const theme = page.locator("#drawer-theme-btn");
+    assert.equal(await theme.getAttribute("aria-label"), "明暗:跟随系统");
+    await theme.click();
+    assert.deepEqual(await page.locator("#ctx button").allTextContents(), ["✓ 跟随系统", "浅色", "深色"]);
+    const [menu, button] = [await page.locator("#ctx").boundingBox(), await theme.boundingBox()];
+    assert.ok(menu.y + menu.height <= button.y, "the menu opens above the button");
+    await page.click('#ctx [data-act="dark"]');
     assert.equal(await rootAttr(page, "data-theme"), "dark");
+    assert.equal(await theme.getAttribute("aria-label"), "明暗:深色");
+    assert.equal(await theme.locator(".ic-dark").isVisible(), true);
+    assert.equal((await lookSaved(page)).theme, "dark");
+    await theme.click();
+    await page.click('#ctx [data-act="system"]');
+    assert.equal((await lookSaved(page)).theme, "system");
+    assert.equal(await theme.locator(".ic-system").isVisible(), true);
     await page.click("#drawer-open-settings");
     assert.equal(await page.locator("#mobile-settings").isVisible(), true);
-    await page.click('#look-drawer-foot [data-drawer-foot="rows"]');
-    await page.click("#close-settings");
-    await page.click("#open-drawer");
-    [sync, theme, settings] = await rows();
-    assert.ok(sync.y < theme.y && theme.y < settings.y, "three rows again");
-    assert.equal((await lookSaved(page)).drawer_foot, "rows");
     assert.deepEqual(errors, []);
   } finally { await context.close(); }
 });
 
-test("0.5.9: the settings tabs stay on top with nothing showing above them, follow the scroll and jump to their group; they can be turned off", async () => {
-  const { context, page, errors } = await open({ look: REDESIGN });
+test("0.5.9: a look saved with the dropped 0.5.8 arrangements (the first 0.5.9 test build) opens in the new look", async () => {
+  const { context, page, errors } = await open({ look: { ...CLEAN, title_place: "header", outline_button: "off", read_bar: "capsule", h2_bar: false, drawer_foot: "rows", settings_tabs: false } });
+  try {
+    await page.evaluate(() => { window.__mobileTest.disk[0].notes[0].content = "## 小节\n\n正文"; });
+    await page.click("#refresh");
+    await page.waitForFunction(() => document.querySelector("#editor h2"));
+    assert.equal(await visible(page, "#doc-hero-title"), true);
+    assert.equal(await visible(page, "#page-title"), false);
+    assert.equal(await visible(page, "#open-outline"), true);
+    assert.equal(await page.locator("#editor h2").evaluate((e) => getComputedStyle(e, "::before").content), '""');
+    await page.click("#mode-icon");
+    assert.deepEqual(await page.locator("#read-capsule > *:not([hidden])").evaluateAll((n) => n.map((e) => e.id)), ["island-drawer", "new-page", "sync-box", "island-edit"]);
+    await page.click("#island-drawer");
+    assert.equal(await visible(page, "#drawer-theme-btn"), true);
+    await page.click("#drawer-open-settings");
+    assert.equal(await visible(page, "#settings-tabs"), true);
+    // 下次存外观时不再带着这几项
+    await page.click('#look-header-meta [data-header-meta="book"]');
+    const saved = await lookSaved(page);
+    assert.deepEqual(["title_place", "outline_button", "read_bar", "h2_bar", "drawer_foot", "settings_tabs"].filter((k) => k in saved), []);
+    assert.deepEqual(errors, []);
+  } finally { await context.close(); }
+});
+
+test("0.5.9: the settings tabs stay on top with nothing showing above them, follow the scroll and jump to their group", async () => {
+  const { context, page, errors } = await open({ look: CLEAN });
   try {
     await page.click("#open-more");
     await page.click("#more-look");
@@ -2603,10 +2625,6 @@ test("0.5.9: the settings tabs stay on top with nothing showing above them, foll
       e.scrollTop += h.getBoundingClientRect().top - e.getBoundingClientRect().top - 80;
     });
     await page.waitForFunction(() => document.querySelector('#settings-tabs [aria-selected="true"]').textContent === "编辑与链接");
-    // 关掉
-    await page.click("#look-settings-tabs");
-    assert.equal(await visible(page, "#settings-tabs"), false);
-    assert.equal((await lookSaved(page)).settings_tabs, false);
     assert.deepEqual(errors, []);
   } finally { await context.close(); }
 });

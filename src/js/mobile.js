@@ -216,7 +216,7 @@ function renderDrawer() {
         const chevron = document.createElement("i");
         chevron.className = "tree-chev";
         chevron.setAttribute("aria-hidden", "true");
-        chevron.textContent = b.name === bookName ? "⌄" : "›";
+        chevron.textContent = b.name === bookName ? "▾" : "▸";
         const count = document.createElement("small");
         count.className = "tree-count";
         count.textContent = String(b.notes.length);
@@ -401,8 +401,8 @@ function showMeta() {
 }
 
 // 两种布局用同一批按钮,只是放的地方不同:经典布局放回 0.5.2 的位置;简洁布局里
-// 同步按钮在顶栏(设置里选了顶栏)、工具栏右边(编辑时)或阅读时的底部,新建页面按钮在底部或悬浮。
-// 阅读时的底部(0.5.9 起可选):右下角胶囊「＋ 新页面 | 同步」,或者整条底栏「笔记 ＋ 新页面 …… 同步 编辑」
+// 同步按钮在顶栏(设置里选了顶栏)、工具栏右边(编辑时)或阅读时的底栏,新建页面按钮在底栏里或悬浮。
+// 阅读时的底栏(0.5.9):「笔记 ＋ 新页面 …… 同步 编辑」
 const put = (parent, node, before = null) => { if (node.parentNode !== parent) parent.insertBefore(node, before); };
 function placeControls() {
   const syncBox = el("sync-box");
@@ -421,23 +421,16 @@ function placeControls() {
     return;
   }
   const docked = !toolbar.hidden;
-  const bar = look.read_bar === "bar";
-  capsule.classList.toggle("bar", bar);
-  el("island-drawer").hidden = !bar;
-  el("island-edit").hidden = !bar;
   if (look.sync_button_place === "top") put(document.querySelector(".app-header"), syncBox, el("open-more"));
   else if (docked) put(dockFixed, syncBox);
   else put(capsule, syncBox, el("island-edit"));
-  if (look.new_page_button === "capsule") put(capsule, newPage, el("capsule-div"));
+  if (look.new_page_button === "capsule") put(capsule, newPage, el("island-drawer").nextSibling);
   else put(document.body, newPage, toolbar);
   put(el("format-bar").parentElement, el("block-actions"), dockFixed);
   put(dockFixed, el("hide-keyboard"), el("dock-sep"));
   put(el("sync-foot"), el("mobile-sync-now"));
-  const hasNew = newPage.parentNode === capsule;
-  const hasSync = syncBox.parentNode === capsule;
-  el("capsule-div").hidden = bar || !(hasNew && hasSync);
-  // 编辑时只有工具栏;新建页面在「更多」里。底栏里总有「笔记」「编辑」,胶囊空了就不显示
-  capsule.hidden = docked || !(bar || hasNew || hasSync);
+  // 编辑时只有工具栏;新建页面在「更多」里
+  capsule.hidden = docked;
   placeFab();
 }
 
@@ -979,7 +972,6 @@ new IntersectionObserver(([entry]) => {
 el("island-drawer").addEventListener("click", () => toggleDrawer(true));
 el("island-edit").addEventListener("click", () => void toggleMode());
 for (const [id, act] of [
-  ["more-outline", () => showOutline(true)],
   ["more-find", () => showFind(true)],
   ["more-image", () => el("insert-image").click()],
   ["more-new-page", () => el("add-note").click()],
@@ -1170,6 +1162,7 @@ function setSorting(on) {
   button.setAttribute("aria-pressed", String(on));
   el("tree-sort").setAttribute("aria-pressed", String(on));
   el("tree-sort").setAttribute("aria-label", on ? "排好了" : "调整页面顺序");
+  el("tree-sort").querySelector("span").textContent = on ? "完成" : "排序";
   el("sort-hint").hidden = !on;
   drawer.classList.toggle("sorting", on);
   if (on) el("note-filter").value = "";
@@ -1656,14 +1649,15 @@ function syncAgo(time) {
   return String(time).slice(5, 16);
 }
 
-// 简洁布局里别处的同步状态:抽屉底部的同步行、「更多」里的立即同步和同步设置
+// 简洁布局里别处的同步状态:抽屉底部的同步小条、「更多」里的立即同步和同步设置
 function showSyncRows() {
   const on = syncSettings.enabled;
   const k = syncKind;
   setSyncGlyph(el("drawer-sync-glyph"), on ? k : null);
   if (!on) el("drawer-sync-glyph").textContent = "○";
-  el("drawer-sync-text").textContent = !on ? "未开启" :
-    SYNC_LABELS[k] + (k === "synced" && lastSyncTime ? " · " + syncAgo(lastSyncTime) : "");
+  const ago = on && k === "synced" && lastSyncTime ? " · " + syncAgo(lastSyncTime) : "";
+  el("drawer-sync-text").replaceChildren(...[on ? SYNC_LABELS[k] : "同步未开启", ago].filter(Boolean)
+    .map((text) => Object.assign(document.createElement("span"), { textContent: text })));
   setSyncGlyph(el("more-sync-glyph"), on ? k : null);
   el("more-sync-label").textContent = on ? "立即同步" : "重新读取";
   el("more-sync-state").textContent = on ? SYNC_LABELS[k] : "未开启";
@@ -1825,6 +1819,7 @@ document.addEventListener("visibilitychange", () => {
 const LOOK_KEY = "minipad-mobile-look";
 const UI_STYLES = ["starry", "material", "paper", "classic"];
 const THEMES = ["system", "light", "dark"];
+const THEME_NAMES = { system: "跟随系统", light: "浅色", dark: "深色" };
 const systemDark = window.matchMedia("(prefers-color-scheme: dark)");
 const settingsSheet = el("mobile-settings");
 const settingsBackdrop = el("settings-backdrop");
@@ -1877,19 +1872,10 @@ function loadLook() {
     // 界面布局(0.5.4):简洁(方案 A,默认)或经典(0.5.2 原样),后面几项是简洁布局里的摆法
     layout: saved.layout === "classic" ? "classic" : "clean",
     header_meta: ["book", "off"].includes(saved.header_meta) ? saved.header_meta : "full",
-    // 代替原来的开关 fab:关掉过的(fab=false)是「不显示」,其余是「底部胶囊」
+    // 代替原来的开关 fab:关掉过的(fab=false)是「不显示」,其余是「底部」
     new_page_button: ["capsule", "fab", "off"].includes(saved.new_page_button) ? saved.new_page_button : saved.fab === false ? "off" : "capsule",
     sync_button_place: saved.sync_button_place === "top" ? "top" : "bottom",
     drawer_tree: saved.drawer_tree === "current" ? "current" : "all",
-    // 手机端改版(0.5.9,默认就是新的样子;第二个选项是 0.5.8 的样子):页面标题放在正文上方还是顶栏,
-    // 页面大纲按钮放顶栏、「更多」里还是不要,阅读时底部是整条底栏还是右下角胶囊,二级标题前的色条,
-    // 抽屉底部两行还是三行,外观设置顶上的分组标签
-    title_place: saved.title_place === "header" ? "header" : "body",
-    outline_button: ["more", "off"].includes(saved.outline_button) ? saved.outline_button : "top",
-    read_bar: saved.read_bar === "capsule" ? "capsule" : "bar",
-    h2_bar: saved.h2_bar !== false,
-    drawer_foot: saved.drawer_foot === "rows" ? "rows" : "compact",
-    settings_tabs: saved.settings_tabs !== false,
     debug: saved.debug === true,
     local_path_enabled: saved.local_path_enabled === true,
     // 很长的页面只排版看得见的部分(和电脑版设置里的同名字段一样)
@@ -1954,12 +1940,6 @@ function applyLook() {
   const classic = look.layout === "classic";
   root.dataset.layout = look.layout;
   root.dataset.headerMeta = look.header_meta;
-  root.dataset.titlePlace = look.title_place;
-  root.dataset.drawerFoot = look.drawer_foot;
-  root.toggleAttribute("data-h2-bar", look.h2_bar);
-  el("open-outline").hidden = classic || look.outline_button !== "top";
-  el("more-outline").hidden = look.outline_button !== "more";
-  el("settings-tabs").hidden = classic || !look.settings_tabs;
   // 分类工具栏:简洁布局四种风格都能开;经典布局和 0.5.2 一样只有星空渐变有
   root.toggleAttribute("data-cats", look.cats && (!classic || look.ui === "starry"));
   // 悬浮的新建页面按钮:经典布局里只要没选「不显示」就有(经典没有胶囊)
@@ -1971,6 +1951,8 @@ function applyLook() {
   document.querySelector('meta[name="theme-color"]')?.setAttribute("content", getComputedStyle(root).getPropertyValue("--paper").trim());
   for (const b of el("ui-styles").children) b.setAttribute("aria-checked", String(b.dataset.ui === look.ui));
   for (const b of document.querySelectorAll("[data-theme-choice]")) b.setAttribute("aria-pressed", String(b.dataset.themeChoice === look.theme));
+  el("drawer-theme-btn").dataset.choice = look.theme;
+  el("drawer-theme-btn").setAttribute("aria-label", "明暗:" + THEME_NAMES[look.theme]);
   for (const b of el("look-accent").children) b.setAttribute("aria-checked", String(b.dataset.color === look.accent));
   for (const row of settingsSheet.querySelectorAll("[data-ui-only]")) row.hidden = row.dataset.uiOnly !== look.ui;
   el("look-stars").checked = look.stars;
@@ -1979,20 +1961,16 @@ function applyLook() {
     ["look-layout", "layoutChoice", look.layout], ["look-header-meta", "headerMeta", look.header_meta],
     ["look-new-page", "newPage", look.new_page_button], ["look-sync-place", "syncPlace", look.sync_button_place],
     ["look-drawer-tree", "drawerTree", look.drawer_tree],
-    ["look-title-place", "titlePlace", look.title_place], ["look-outline", "outlinePlace", look.outline_button],
-    ["look-read-bar", "readBar", look.read_bar], ["look-drawer-foot", "drawerFoot", look.drawer_foot],
     ["look-share-target", "shareTarget", look.share_target], ["look-share-where", "shareWhere", look.share_where],
     ["look-share-format", "shareFormat", look.share_format], ["look-share-after", "shareAfter", look.share_after],
     ["look-share-quality", "shareQuality", look.share_image_quality], ["look-share-max", "shareMax", String(look.share_max_mb)],
     ["look-share-count", "shareCount", String(look.share_max_count)], ["look-share-file-label", "shareFileLabel", look.share_file_label],
     ["look-share-media-place", "shareMediaPlace", look.share_media_place],
   ]) for (const b of el(box).children) b.setAttribute("aria-pressed", String(b.dataset[attr] === value));
-  el("look-h2-bar").checked = look.h2_bar;
-  el("look-settings-tabs").checked = look.settings_tabs;
   // 经典布局用不上的几项灰掉
   for (const row of settingsSheet.querySelectorAll(".clean-only-setting")) {
     row.classList.toggle("off", classic);
-    for (const b of row.querySelectorAll("button, input")) b.disabled = classic;
+    for (const b of row.querySelectorAll("button")) b.disabled = classic;
   }
   el("layout-classic-note").hidden = !classic;
   el("look-debug").checked = look.debug;
@@ -2038,16 +2016,21 @@ for (const a of ACCENTS) {
 }
 for (const b of el("ui-styles").children) b.addEventListener("click", () => setLook({ ui: b.dataset.ui }));
 for (const b of document.querySelectorAll("[data-theme-choice]")) b.addEventListener("click", () => setLook({ theme: b.dataset.themeChoice }));
+// 抽屉底部的明暗按钮(简洁布局):图标是现在选的,点了在按钮上方弹出三个选项
+el("drawer-theme-btn").addEventListener("click", (e) => {
+  const r = e.currentTarget.getBoundingClientRect();
+  openMenu(Object.entries(THEME_NAMES).map(([theme, name]) => ({
+    id: theme, label: (theme === look.theme ? "✓ " : "") + name, act: () => setLook({ theme }),
+  })), r.left, r.top);
+  const menu = el("ctx");
+  menu.style.top = Math.max(4, r.top - menu.offsetHeight - 6) + "px";
+});
 el("look-stars").addEventListener("change", (e) => setLook({ stars: e.target.checked }));
 el("look-cats").addEventListener("change", (e) => setLook({ cats: e.target.checked }));
-el("look-h2-bar").addEventListener("change", (e) => setLook({ h2_bar: e.target.checked }));
-el("look-settings-tabs").addEventListener("change", (e) => setLook({ settings_tabs: e.target.checked }));
 for (const [box, attr, field] of [
   ["look-layout", "layoutChoice", "layout"], ["look-header-meta", "headerMeta", "header_meta"],
   ["look-new-page", "newPage", "new_page_button"], ["look-sync-place", "syncPlace", "sync_button_place"],
   ["look-drawer-tree", "drawerTree", "drawer_tree"],
-  ["look-title-place", "titlePlace", "title_place"], ["look-outline", "outlinePlace", "outline_button"],
-  ["look-read-bar", "readBar", "read_bar"], ["look-drawer-foot", "drawerFoot", "drawer_foot"],
   ["look-share-target", "shareTarget", "share_target"], ["look-share-where", "shareWhere", "share_where"],
   ["look-share-format", "shareFormat", "share_format"], ["look-share-after", "shareAfter", "share_after"],
   ["look-share-quality", "shareQuality", "share_image_quality"], ["look-share-file-label", "shareFileLabel", "share_file_label"],
@@ -2239,7 +2222,7 @@ settingsBackdrop.addEventListener("click", () => showSettings(false));
 const settingsTabs = el("settings-tabs");
 const tabSection = (b) => el(b.dataset.target);
 function markSettingsTab() {
-  if (settingsTabs.hidden || settingsSheet.hidden) return;
+  if (look.layout === "classic" || settingsSheet.hidden) return;
   const line = settingsSheet.getBoundingClientRect().top + settingsTabs.offsetHeight + 12;
   const tabs = [...settingsTabs.children];
   let on = tabs[0];
@@ -2349,7 +2332,7 @@ function showDebug(d) {
 const fab = el("new-page");
 function placeFab() {
   let bottom = el("page").getBoundingClientRect().bottom;
-  // 简洁布局右下角有胶囊(比如只放同步按钮)时停在它上面
+  // 简洁布局阅读时有底栏,停在它上面
   const capsule = el("read-capsule");
   if (capsule.getClientRects().length) bottom = Math.min(bottom, capsule.getBoundingClientRect().top);
   document.documentElement.style.setProperty("--fab-bottom", Math.max(0, Math.round(window.innerHeight - bottom)) + 16 + "px");
