@@ -369,6 +369,9 @@ test("unknown HTML keeps the lossless Markdown source fallback", async () => {
     await chooseNote(page, "自定义语法");
     await page.locator("#source").waitFor({ state: "visible" });
     assert.equal(await page.locator("#source").inputValue(), content);
+    // 0.5.9:源码就在正文最上面,不会被空着的编辑区挤到一屏以下
+    const [source, text] = [await page.locator("#source").boundingBox(), await page.locator("#page").boundingBox()];
+    assert.ok(source.y - text.y < 20, `the source starts at the top: ${source.y} / ${text.y}`);
     await page.locator("#source").fill(content + "\n新的说明");
     await page.waitForFunction(() => window.__mobileTest.disk[0].notes[2].content.endsWith("新的说明"));
     assert.equal(await page.evaluate(() => window.__mobileTest.disk[0].notes[2].content), content + "\n新的说明");
@@ -1888,7 +1891,9 @@ test("inline calc on the phone: off at first, then typing = writes the result", 
 });
 
 // ---------- 0.5.4 简洁布局(方案 A):顶栏一行、正文、一行工具栏;抽屉是目录树;顶栏「更多」;外观里的「界面布局」 ----------
-const CLEAN = { ui: "starry", layout: "clean" };
+// 0.5.9 起简洁布局默认是新的样子(标题在正文上方、整条底栏、两行的抽屉底部);这些测试测的是 0.5.8 的摆法,
+// 现在是「界面布局」里的另一个选项,所以显式选上它
+const CLEAN = { ui: "starry", layout: "clean", title_place: "header", read_bar: "capsule", drawer_foot: "rows" };
 const visible = (page, selector) => page.locator(selector).first().evaluate((e) => e.getClientRects().length > 0 && getComputedStyle(e).visibility !== "hidden");
 async function turnOnSync(page) {
   await page.click("#open-more");
@@ -1920,14 +1925,19 @@ test("a fresh install uses the clean layout: one header row, the text, one toolb
     assert.equal(await visible(page, "#read-capsule"), false, "editing shows only the toolbar");
     const dock = await page.locator("#mobile-dock").boundingBox();
     assert.ok(dock.height < 110, "one toolbar row (plus the category tabs): " + dock.height);
-    // 阅读时:工具栏收起,右下角胶囊「＋ 新页面 | 同步」
+    // 0.5.9:标题在正文上方,顶栏里只有小字;顶栏有页面大纲按钮
+    assert.equal(await visible(page, "#page-title"), false);
+    assert.equal(await page.locator("#doc-hero-title").textContent(), "一");
+    assert.equal(await visible(page, "#doc-hero-title"), true);
+    assert.equal(await visible(page, "#open-outline"), true);
+    // 阅读时:工具栏收起,底部一整条「笔记 ＋ 新页面 …… 同步 编辑」
     await page.click("#mode-icon");
     assert.equal(await page.locator("#mode-icon").getAttribute("aria-pressed"), "true");
     assert.equal(await visible(page, "#mobile-dock"), false);
     assert.equal(await visible(page, "#read-capsule"), true);
-    assert.deepEqual(await page.locator("#read-capsule > *:not([hidden])").evaluateAll((n) => n.map((e) => e.id)), ["new-page", "capsule-div", "sync-box"]);
+    assert.deepEqual(await page.locator("#read-capsule > *:not([hidden])").evaluateAll((n) => n.map((e) => e.id)), ["island-drawer", "new-page", "sync-box", "island-edit"]);
     const capsule = await page.locator("#read-capsule").boundingBox();
-    assert.ok(capsule.x + capsule.width <= 390 - 12 && capsule.y + capsule.height <= 740 - 12, "bottom right");
+    assert.ok(capsule.x >= 12 && capsule.x + capsule.width <= 390 - 12 && capsule.y + capsule.height <= 740 - 12, "across the bottom");
     assert.equal(await page.locator("#read-capsule").evaluate((e) => getComputedStyle(e).boxShadow), "none", "no shadow");
     const pageBox = await page.locator("#page").boundingBox();
     assert.ok(pageBox.y + pageBox.height >= 738, "the text reaches the bottom of the screen");
@@ -2193,7 +2203,7 @@ test("clean: every 界面布局 setting takes effect, and 经典 brings back the
     await set('#look-layout [data-layout-choice="classic"]');
     assert.equal(await rootAttr(page, "data-layout"), "classic");
     for (const back of [".context-strip", ".bottom-status", ".dock-heading", "#mode", "#book-title"]) assert.equal(await visible(page, back), true, back + " is back");
-    for (const gone of ["#header-meta", "#mode-icon", "#open-more", "#read-capsule", "#dock-fixed"]) assert.equal(await visible(page, gone), false, gone + " is gone");
+    for (const gone of ["#header-meta", "#mode-icon", "#open-more", "#read-capsule", "#dock-fixed", "#open-outline", "#doc-hero", "#settings-tabs"]) assert.equal(await visible(page, gone), false, gone + " is gone");
     assert.equal(await page.locator(".bottom-status #sync-box").count(), 1);
     assert.equal(await page.locator(".dock-actions #block-actions + #hide-keyboard").count(), 1);
     assert.equal(await visible(page, "#dock-cats"), false, "classic keeps the tabs for starry only");
@@ -2201,8 +2211,12 @@ test("clean: every 界面布局 setting takes effect, and 经典 brings back the
     await page.click("#open-settings");
     assert.equal(await page.locator('#look-sync-place [data-sync-place="top"]').isDisabled(), true);
     assert.equal(await page.locator('#look-new-page [data-new-page="fab"]').isDisabled(), false);
+    // 0.5.9 的几项也只给简洁布局用
+    for (const only of ['#look-title-place [data-title-place="body"]', '#look-outline [data-outline-place="more"]', '#look-read-bar [data-read-bar="bar"]',
+      '#look-drawer-foot [data-drawer-foot="compact"]', "#look-h2-bar", "#look-settings-tabs"]) assert.equal(await page.locator(only).isDisabled(), true, only);
     await page.click('#look-layout [data-layout-choice="clean"]');
     assert.equal(await page.locator('#look-sync-place [data-sync-place="top"]').isDisabled(), false);
+    assert.equal(await page.locator("#look-h2-bar").isDisabled(), false);
     assert.deepEqual(errors, []);
   } finally { await context.close(); }
 });
@@ -2248,6 +2262,351 @@ test("clean: long titles and names wrap instead of being cut off", async () => {
     await page.click("#open-drawer");
     assert.equal(await fits(`#notes-list button[data-page="${long}"] span`), true, "the tree row wraps");
     assert.equal(await fits("#notes-list .tree-book:last-of-type span:not(.book-mark)"), true, "the notebook name wraps");
+    assert.deepEqual(errors, []);
+  } finally { await context.close(); }
+});
+
+// ---------- 0.5.9 手机端改版:简洁布局默认的新样子(正文上方的大标题、整条底栏、页面大纲、二级标题色条、两行的抽屉底部、
+// 外观设置的分组标签),每一项都能在「界面布局」里换回 0.5.8 的样子 ----------
+const REDESIGN = { ui: "starry", layout: "clean" };
+const OUTLINE_PAGE = "# 标题\n\n第一段\n\n## 第二部分 **加粗** 和 `代码` 还有 [链接](https://example.com)\n\n" + "正文 ".repeat(200)
+  + "\n\n### 小节\n\n更多\n\n## 第三部分\n\n" + "继续 ".repeat(300) + "\n\n## 最后\n\n结尾";
+const lookSaved = (page) => page.evaluate(() => JSON.parse(localStorage.getItem("minipad-mobile-look")));
+// 在外观设置里点一下(从顶栏「更多」打开),然后关上
+async function pickSetting(page, selector) {
+  await page.click("#open-more");
+  await page.click("#more-look");
+  await page.click(selector);
+  await page.click("#close-settings");
+}
+// 完整显示:没有被截断,换行了
+const wraps = (page, selector) => page.locator(selector).first().evaluate((e) => e.scrollWidth <= e.clientWidth && getComputedStyle(e).textOverflow !== "ellipsis"
+  && getComputedStyle(e).whiteSpace !== "nowrap" && e.getBoundingClientRect().height > 30);
+const floatingTitleOn = (page) => page.evaluate(() => document.getElementById("scroll-title").classList.contains("on"));
+// 简洁布局的抽屉:点当前笔记本里的页面
+async function openPage(page, name) {
+  await page.click("#open-drawer");
+  await page.locator(`#notes-list button[data-page="${name}"]`).click();
+  await page.waitForFunction((n) => document.getElementById("page-title").textContent === n, name);
+}
+
+test("0.5.9: the page title sits above the text; scrolled past, it floats below the header and the text does not jump", async () => {
+  const long = "旅行计划 · 京都五日游行程安排，清水寺、伏见稻荷、岚山和金阁寺，标题再长也要完整显示";
+  const { context, page, errors } = await open({ look: REDESIGN });
+  try {
+    await page.evaluate(([name, content]) => window.__mobileTest.disk[0].notes.push({ name, content, unreadable: false }), [long, OUTLINE_PAGE]);
+    await page.click("#refresh");
+    await openPage(page, long);
+    assert.equal(await page.locator("#doc-hero-title").textContent(), long);
+    // 顶栏只剩小字(笔记本 · 状态,状态照旧在顶栏),标题在正文上方,完整换行
+    assert.equal(await visible(page, "#page-title"), false);
+    assert.equal(await visible(page, "#meta-status"), true, "the save state stays in the header");
+    assert.equal(await page.locator("#meta-status").textContent(), " · 已保存");
+    assert.equal(await wraps(page, "#doc-hero-title"), true, "the big title wraps");
+    assert.equal(await page.locator("#doc-hero-mode").textContent(), "编辑中");
+    await page.click("#mode-icon");
+    assert.equal(await page.locator("#doc-hero-mode").textContent(), "阅读模式");
+    // 滚过大标题:顶栏下面浮出标题栏,正文一点不跳
+    assert.equal(await floatingTitleOn(page), false);
+    const heading = page.locator("#editor h2", { hasText: "第三部分" });
+    await page.evaluate(() => { document.getElementById("page").scrollTop = 400; });
+    const before = (await heading.boundingBox()).y;
+    await page.waitForFunction(() => document.getElementById("scroll-title").classList.contains("on"));
+    assert.equal((await heading.boundingBox()).y, before, "the text stays where it was");
+    const bar = await page.locator("#scroll-title-text").boundingBox();
+    assert.ok(Math.abs(bar.y - (await page.locator("#page").boundingBox()).y) <= 1, "right below the header");
+    assert.equal(await page.locator("#scroll-title-text").textContent(), long);
+    assert.equal(await wraps(page, "#scroll-title-text"), true, "the floating title wraps too");
+    assert.equal(await page.locator("#scroll-title-text").evaluate((e) => getComputedStyle(e).boxShadow + getComputedStyle(e).backdropFilter), "nonenone");
+    // 编辑时打字的那一行不躲在浮着的标题栏下面:光标那一行滚到标题栏底下以后再打字,那一行回到标题栏下面
+    await page.click("#mode-icon");
+    assert.equal(await page.locator("#doc-hero-mode").textContent(), "编辑中");
+    await page.mouse.click(200, bar.y + bar.height + 30);
+    const caretTop = () => page.evaluate(() => getSelection().getRangeAt(0).getBoundingClientRect().top);
+    await page.evaluate((d) => { document.getElementById("page").scrollTop += d; }, (await caretTop()) - (bar.y + 8));
+    assert.ok((await caretTop()) < bar.y + bar.height, "the caret line is under the floating title");
+    assert.equal(await floatingTitleOn(page), true);
+    await page.keyboard.type("x");
+    assert.ok((await caretTop()) >= bar.y + bar.height, "typing brings the line out from under the floating title");
+    await page.click("#mode-icon");
+    await page.evaluate(() => { document.getElementById("page").scrollTop = 0; });
+    await page.waitForFunction(() => !document.getElementById("scroll-title").classList.contains("on"));
+    // 「顶栏小字」照样管用
+    await pickSetting(page, '#look-header-meta [data-header-meta="book"]');
+    assert.equal(await visible(page, "#meta-status"), false);
+    assert.equal(await visible(page, "#meta-book"), true);
+    await pickSetting(page, '#look-header-meta [data-header-meta="off"]');
+    assert.equal(await visible(page, "#header-meta"), false);
+    // 「顶栏」:0.5.8 的样子,标题回到顶栏(完整换行),正文上方没有大标题
+    await pickSetting(page, '#look-title-place [data-title-place="header"]');
+    assert.equal(await visible(page, "#page-title"), true);
+    assert.equal(await wraps(page, "#page-title"), true);
+    assert.equal(await visible(page, "#doc-hero"), false);
+    await page.evaluate(() => { document.getElementById("page").scrollTop = 400; });
+    assert.equal(await visible(page, "#scroll-title-text"), false);
+    assert.equal((await lookSaved(page)).title_place, "header");
+    assert.deepEqual(errors, []);
+  } finally { await context.close(); }
+});
+
+test("0.5.9: the outline lists this page's headings, marks the current one and scrolls to the one tapped; a source page uses its own text", async () => {
+  const { context, page, errors } = await open({ look: REDESIGN });
+  try {
+    await page.evaluate((c) => { window.__mobileTest.disk[0].notes[0].content = c; }, OUTLINE_PAGE);
+    await page.click("#refresh");
+    await page.waitForFunction(() => document.querySelectorAll("#editor h2").length === 3);
+    await page.click("#mode-icon");
+    const items = () => page.$$eval(".outline-item", (bs) => bs.map((b) => b.style.getPropertyValue("--d") + (b.classList.contains("on") ? "*" : " ") + b.textContent));
+    await page.click("#open-outline");
+    assert.equal(await page.locator("#open-outline").getAttribute("aria-expanded"), "true");
+    assert.deepEqual(await items(), ["0 标题", "1 第二部分 加粗 和 代码 还有 链接", "2 小节", "1 第三部分", "1 最后"]);
+    // 点一下:收起大纲,那个标题正好在浮着的标题栏下面
+    await page.locator(".outline-item", { hasText: "第三部分" }).click();
+    assert.equal(await page.locator("#outline-sheet").isHidden(), true);
+    await page.waitForFunction(() => document.getElementById("scroll-title").classList.contains("on"));
+    const target = await page.locator("#editor h2", { hasText: "第三部分" }).boundingBox();
+    const cover = await page.locator("#scroll-title-text").boundingBox();
+    assert.ok(target.y >= cover.y + cover.height && target.y <= cover.y + cover.height + 16, `just below the title bar: ${target.y} / ${cover.y + cover.height}`);
+    await page.click("#open-outline");
+    assert.deepEqual((await items()).filter((t) => t.includes("*")), ["1*第三部分"], "the current section lights up");
+    // Esc、返回键关掉它
+    await page.keyboard.press("Escape");
+    assert.equal(await page.locator("#outline-sheet").isHidden(), true);
+    await page.click("#open-outline");
+    await page.evaluate(() => window.__mobileTest.back());
+    assert.equal(await page.locator("#outline-sheet").isHidden(), true);
+    assert.equal(await page.evaluate(() => window.__mobileTest.backListeners()), 0);
+    // 源码模式的页面(里面有 HTML):标题从它自己的源码里找,不是上一页的;代码块里的 # 不算;点了滚到那一行
+    const lines = ["# 源码标题", "", "<div>html</div>", "", "```", "# 不是标题", "```", "", ...Array.from({ length: 80 }, (_, i) => `第 ${i} 行`), "", "## 源码第二节 ##", "", ...Array.from({ length: 40 }, (_, i) => `后面第 ${i} 行`)];
+    await page.evaluate((c) => window.__mobileTest.disk[0].notes.push({ name: "源码", content: c, unreadable: false }), lines.join("\n"));
+    await page.click("#refresh");
+    await openPage(page, "源码");
+    assert.equal(await page.locator("#source").isVisible(), true);
+    assert.equal(await page.locator("#doc-hero-title").textContent(), "源码");
+    const [source, hero] = [await page.locator("#source").boundingBox(), await page.locator("#doc-hero").boundingBox()];
+    assert.ok(source.y - (hero.y + hero.height) < 20, "the source starts right below the big title");
+    await page.click("#open-outline");
+    assert.deepEqual(await items(), ["0 源码标题", "1 源码第二节"]);
+    await page.locator(".outline-item", { hasText: "源码第二节" }).click();
+    // 那一行滚到源码框最上面(源码框自己滚动,不浮出会挡住它的标题栏)
+    assert.equal(await visible(page, "#scroll-title-text"), false);
+    const at = await page.evaluate((index) => {
+      const s = document.getElementById("source");
+      const style = getComputedStyle(s);
+      const line = parseFloat(style.lineHeight);
+      const top = s.getBoundingClientRect().top + parseFloat(style.paddingTop);
+      return { y: top + index * line - s.scrollTop, line, top, page: document.getElementById("page").getBoundingClientRect().top };
+    }, lines.indexOf("## 源码第二节 ##"));
+    assert.ok(Math.abs(at.y - at.top) < 1, `the heading line is at the top of the source: ${at.y} / ${at.top}`);
+    assert.ok(at.top - at.page < 40, "the source box is scrolled up to the top of the text area");
+    // 没有标题的页面
+    await openPage(page, "二");
+    await page.click("#open-outline");
+    assert.deepEqual(await page.locator("#outline-list").textContent(), "这一页没有标题");
+    await page.click("#close-outline");
+    // 放在「更多」里、不显示
+    await pickSetting(page, '#look-outline [data-outline-place="more"]');
+    assert.equal(await visible(page, "#open-outline"), false);
+    await page.click("#open-more");
+    await page.click("#more-outline");
+    assert.equal(await page.locator("#outline-sheet").isVisible(), true);
+    await page.click("#close-outline");
+    await pickSetting(page, '#look-outline [data-outline-place="off"]');
+    await page.click("#open-more");
+    assert.equal(await visible(page, "#more-outline"), false);
+    assert.equal(await visible(page, "#open-outline"), false);
+    assert.equal((await lookSaved(page)).outline_button, "off");
+    assert.deepEqual(errors, []);
+  } finally { await context.close(); }
+});
+
+test("0.5.9: the bottom bar follows 新建页面按钮 and 同步按钮位置, its 编辑 button follows the page, and it has no shadow or fixed colours", async () => {
+  const { context, page, errors } = await open({ look: { ...REDESIGN, ui: "classic" } });
+  try {
+    const kids = () => page.locator("#read-capsule > *:not([hidden])").evaluateAll((n) => n.map((e) => e.id));
+    const editLabel = () => page.locator("#island-edit span").textContent();
+    assert.equal(await visible(page, "#read-capsule"), false, "editing shows only the toolbar");
+    await page.click("#mode-icon");
+    assert.deepEqual(await kids(), ["island-drawer", "new-page", "sync-box", "island-edit"]);
+    assert.equal(await editLabel(), "编辑");
+    // 跟着界面风格和强调色(经典风格是绿色的浅底),没有阴影
+    const css = await page.evaluate(() => {
+      const probe = document.createElement("i");
+      document.body.append(probe);
+      const of = (v) => { probe.style.color = v; return getComputedStyle(probe).color; };
+      const edit = getComputedStyle(document.getElementById("island-edit"));
+      const bar = getComputedStyle(document.getElementById("read-capsule"));
+      const out = { edit: [edit.backgroundColor, edit.color, edit.boxShadow], want: [of("var(--soft-accent)"), of("var(--accent)"), "none"],
+        bar: [bar.backgroundColor, bar.boxShadow, bar.backdropFilter], wantBar: [of("var(--surface)"), "none", "none"] };
+      probe.remove();
+      return out;
+    });
+    assert.deepEqual(css.edit, css.want);
+    assert.deepEqual(css.bar, css.wantBar);
+    // 正文的边距照旧(没有写死;不超过 360 宽时左右 15px);滚到底,最后一行在底栏上面
+    const padding = () => page.locator("#page").evaluate((e) => getComputedStyle(e).padding);
+    assert.equal(await padding(), "8px 20px 30px");
+    await page.setViewportSize({ width: 360, height: 740 });
+    assert.equal(await padding(), "8px 15px 30px");
+    await page.setViewportSize({ width: 390, height: 740 });
+    await page.evaluate(() => { window.__mobileTest.disk[0].notes[0].content = "开头\n\n" + "很长的一段。".repeat(400) + "\n\n最后一行"; });
+    await page.click("#refresh");
+    await page.waitForFunction(() => [...document.querySelectorAll("#editor p")].at(-1)?.textContent === "最后一行");
+    await page.evaluate(() => { const p = document.getElementById("page"); p.scrollTop = p.scrollHeight; });
+    const last = await page.locator("#editor p", { hasText: "最后一行" }).boundingBox();
+    assert.ok(last.y + last.height <= (await page.locator("#read-capsule").boundingBox()).y, "the last line clears the bar");
+    // 「笔记」打开抽屉;「编辑」进编辑,底栏收起换成工具栏
+    await page.click("#island-drawer");
+    assert.equal(await page.locator("#mobile-drawer").isVisible(), true);
+    await page.click("#drawer-backdrop", { position: { x: 370, y: 300 } });
+    await page.click("#island-edit");
+    assert.equal(await page.locator("#mode-icon").getAttribute("aria-pressed"), "false");
+    assert.equal(await visible(page, "#read-capsule"), false);
+    assert.equal(await visible(page, "#mobile-dock"), true);
+    await page.click("#mode-icon");
+    // 设置:同步按钮放顶栏、新建页面按钮悬浮或不显示,底栏跟着变
+    await pickSetting(page, '#look-sync-place [data-sync-place="top"]');
+    assert.deepEqual(await kids(), ["island-drawer", "new-page", "island-edit"]);
+    await pickSetting(page, '#look-new-page [data-new-page="fab"]');
+    assert.deepEqual(await kids(), ["island-drawer", "island-edit"]);
+    const fab = await page.locator("#new-page").boundingBox();
+    assert.ok(fab.y + fab.height <= (await page.locator("#read-capsule").boundingBox()).y, "the round button steps above the bar");
+    await pickSetting(page, '#look-new-page [data-new-page="off"]');
+    assert.equal(await visible(page, "#new-page"), false);
+    // 右下角胶囊:0.5.8 的样子,里面什么也没有就不显示
+    await pickSetting(page, '#look-read-bar [data-read-bar="capsule"]');
+    assert.equal(await visible(page, "#read-capsule"), false, "an empty capsule is not shown");
+    await pickSetting(page, '#look-sync-place [data-sync-place="bottom"]');
+    assert.deepEqual(await kids(), ["sync-box"]);
+    await pickSetting(page, '#look-read-bar [data-read-bar="bar"]');
+    assert.deepEqual(await kids(), ["island-drawer", "sync-box", "island-edit"]);
+    assert.equal((await lookSaved(page)).read_bar, "bar");
+    // 空笔记本:「编辑」灰掉、点了没反应,「笔记」照样能用
+    await page.evaluate(() => window.__mobileTest.disk.push({ name: "空的", notes: [] }));
+    await page.click("#refresh");
+    await page.click("#open-drawer");
+    await page.locator("#notes-list .tree-book").filter({ hasText: "空的" }).click();
+    await page.waitForFunction(() => document.getElementById("meta-book").textContent === "空的");
+    await page.click("#drawer-backdrop", { position: { x: 370, y: 300 } });
+    assert.equal(await page.locator("#island-edit").isDisabled(), true);
+    assert.equal(await visible(page, "#read-capsule"), true);
+    // 源码模式的页面编辑时没有工具栏,底栏还在,按钮是「阅读」
+    await page.evaluate(() => window.__mobileTest.disk[0].notes.push({ name: "源码", content: "<div>html</div>", unreadable: false }));
+    await page.click("#refresh");
+    await page.click("#open-drawer");
+    await page.locator("#notes-list .tree-book").filter({ hasText: "默认笔记本" }).click();
+    await page.locator('#notes-list button[data-page="源码"]').click();
+    await page.waitForFunction(() => document.getElementById("page-title").textContent === "源码");
+    assert.equal(await page.locator("#island-edit").isDisabled(), false);
+    await page.click("#island-edit");
+    assert.equal(await visible(page, "#mobile-dock"), false);
+    assert.equal(await editLabel(), "阅读");
+    assert.equal(await page.locator("#island-edit").getAttribute("data-next"), "read");
+    await page.click("#island-edit");
+    assert.equal(await editLabel(), "编辑");
+    assert.deepEqual(errors, []);
+  } finally { await context.close(); }
+});
+
+test("0.5.9: 二级标题 keep bold, code and links in the line of text, with a colour bar in front that the switch turns off", async () => {
+  const { context, page, errors } = await open({ look: REDESIGN });
+  try {
+    await page.evaluate(() => { window.__mobileTest.disk[0].notes[0].content = "## 这是一个很长很长的二级标题，里面有 **加粗** `代码` [一个链接](https://example.com) ，后面还有很多很多文字要换行"; });
+    await page.click("#refresh");
+    await page.waitForFunction(() => document.querySelector("#editor h2 a"));
+    const h2 = page.locator("#editor h2");
+    assert.equal(await h2.evaluate((e) => getComputedStyle(e).display), "block");
+    // 每一段都还是一行一行的字(变成 flex 时链接会被挤成竖着的一列)
+    const pieces = await h2.evaluate((e) => [...e.querySelectorAll("strong, code, a")].map((x) => {
+      const line = parseFloat(getComputedStyle(e).lineHeight);
+      return [...x.getClientRects()].every((r) => r.height < line * 1.2);
+    }));
+    assert.deepEqual(pieces, [true, true, true]);
+    const bar = () => h2.evaluate((e) => getComputedStyle(e, "::before").content);
+    assert.equal(await bar(), '""', "the colour bar is there");
+    assert.equal(await h2.evaluate((e) => getComputedStyle(e, "::before").position), "absolute");
+    await pickSetting(page, "#look-h2-bar");
+    assert.equal(await bar(), "none");
+    assert.equal((await lookSaved(page)).h2_bar, false);
+    await pickSetting(page, "#look-h2-bar");
+    assert.equal(await bar(), '""');
+    await pickSetting(page, '#look-layout [data-layout-choice="classic"]');
+    assert.equal(await bar(), "none", "the classic layout keeps the 0.5.2 headings");
+    assert.deepEqual(errors, []);
+  } finally { await context.close(); }
+});
+
+test("0.5.9: the drawer foot is two rows that fit (sync; 明暗 and 设置 side by side), or the three rows of 0.5.8", async () => {
+  const { context, page, errors } = await open({ look: REDESIGN });
+  try {
+    await page.evaluate(() => { window.__mobileTest.webdavLast = new Date(Date.now() - 2 * 60_000).toLocaleString("sv-SE"); });
+    await turnOnSync(page);
+    await page.waitForFunction(() => document.getElementById("refresh").dataset.sync === "synced");
+    await page.click("#open-drawer");
+    const rows = async () => Promise.all(["#sync-foot", ".foot-theme", ".foot-settings"].map(async (s) => (await page.locator(s).boundingBox())));
+    let [sync, theme, settings] = await rows();
+    assert.ok(Math.abs(theme.y - settings.y) < 1 && theme.x + theme.width <= settings.x, "明暗 and 设置 share the second row");
+    assert.ok(sync.y + sync.height <= theme.y + 1, "sync has the first row");
+    // 都放得下:没有挤成一个字一行
+    const fit = await page.evaluate(() => {
+      const foot = document.querySelector(".drawer-foot");
+      const line = (s) => { const r = document.querySelector(s).getClientRects(); return r.length === 1 && r[0].height < 24; };
+      return { overflow: foot.scrollWidth > foot.clientWidth, text: line("#drawer-sync-text"), settings: line("#drawer-open-settings span") };
+    });
+    assert.deepEqual(fit, { overflow: false, text: true, settings: true });
+    assert.equal(await page.locator("#drawer-sync-text").textContent(), "已同步 · 2 分钟前");
+    assert.equal(await visible(page, "#sync-foot #mobile-sync-now"), true);
+    await page.click('#drawer-theme-mini [data-theme-choice="dark"]');
+    assert.equal(await rootAttr(page, "data-theme"), "dark");
+    await page.click("#drawer-open-settings");
+    assert.equal(await page.locator("#mobile-settings").isVisible(), true);
+    await page.click('#look-drawer-foot [data-drawer-foot="rows"]');
+    await page.click("#close-settings");
+    await page.click("#open-drawer");
+    [sync, theme, settings] = await rows();
+    assert.ok(sync.y < theme.y && theme.y < settings.y, "three rows again");
+    assert.equal((await lookSaved(page)).drawer_foot, "rows");
+    assert.deepEqual(errors, []);
+  } finally { await context.close(); }
+});
+
+test("0.5.9: the settings tabs stay on top with nothing showing above them, follow the scroll and jump to their group; they can be turned off", async () => {
+  const { context, page, errors } = await open({ look: REDESIGN });
+  try {
+    await page.click("#open-more");
+    await page.click("#more-look");
+    const sheet = page.locator("#mobile-settings");
+    const selected = () => page.locator('#settings-tabs [aria-selected="true"]').textContent();
+    assert.equal(await selected(), "外观");
+    // 滚下去:标签贴在面板最上沿,上面没有设置的字露出来
+    await sheet.evaluate((e) => { e.scrollTop = 900; });
+    await page.waitForFunction(() => document.querySelector('#settings-tabs [aria-selected="true"]').textContent !== "外观");
+    const tabs = await page.locator("#settings-tabs").boundingBox();
+    const top = await sheet.boundingBox();
+    assert.ok(Math.abs(tabs.y - top.y) <= 1, `stuck to the top: ${tabs.y} / ${top.y}`);
+    for (const y of [top.y + 1, top.y + 4, top.y + 8]) {
+      assert.equal(await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest("#settings-tabs") != null, [top.x + 120, y]), true, "nothing above the tabs at " + y);
+    }
+    // 点标签:那一组从标签下面开始,标签亮起来(「编辑与链接」是编辑那几项,不是跳到链接)
+    for (const [tab, heading] of [["编辑与链接", "编辑"], ["分享", "分享到 Minipad"], ["布局", "界面布局"], ["外观", "界面风格"]]) {
+      await page.locator("#settings-tabs button", { hasText: tab }).click();
+      await page.waitForFunction(([tab, heading]) => {
+        const h = [...document.querySelectorAll("#mobile-settings h3")].find((x) => x.textContent === heading);
+        const bar = document.getElementById("settings-tabs").getBoundingClientRect();
+        const at = h.getBoundingClientRect().top - bar.bottom;
+        return at >= 0 && at <= 12 && document.querySelector('#settings-tabs [aria-selected="true"]').textContent === tab;
+      }, [tab, heading]);
+    }
+    // 自己滚到链接那几项:亮的是「编辑与链接」
+    await sheet.evaluate((e) => {
+      const h = [...e.querySelectorAll("h3")].find((x) => x.textContent === "链接");
+      e.scrollTop += h.getBoundingClientRect().top - e.getBoundingClientRect().top - 80;
+    });
+    await page.waitForFunction(() => document.querySelector('#settings-tabs [aria-selected="true"]').textContent === "编辑与链接");
+    // 关掉
+    await page.click("#look-settings-tabs");
+    assert.equal(await visible(page, "#settings-tabs"), false);
+    assert.equal((await lookSaved(page)).settings_tabs, false);
     assert.deepEqual(errors, []);
   } finally { await context.close(); }
 });

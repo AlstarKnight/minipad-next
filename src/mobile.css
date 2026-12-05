@@ -466,7 +466,7 @@ html[data-mobile] .dialog .actions > button { min-height: 44px; min-width: 80px;
    两种布局是同一套元素。简洁布局只剩 顶栏 / 正文 / 一行工具栏:藏起顶上的状态条、底部状态行、「完整编辑工具」标题行
    和抽屉里的色块按钮,同步按钮、新建页面按钮、块操作和收起键盘由 mobile.js 的 placeControls 挪到新位置。
    干净为主:不用深色大色块,不加阴影,细线分隔,渐变只用在小点缀上 */
-html[data-mobile][data-layout="classic"] :is(#header-meta, #mode-icon, #open-more, .read-capsule, .dock-fixed, #drawer-search, .tree-heading, .drawer-foot, .ba-icon) { display: none; }
+html[data-mobile][data-layout="classic"] :is(#header-meta, #mode-icon, #open-outline, #open-more, .read-capsule, .dock-fixed, #drawer-search, .tree-heading, .drawer-foot, .ba-icon, .settings-tabs) { display: none; }
 html[data-mobile][data-layout="classic"] .dock-row { display: contents; }
 html[data-mobile][data-layout="clean"] :is(.context-strip, .bottom-status, .dock-heading, #mode, .mode-seg, #book-title, #close-drawer,
   .drawer-top small, .books-section, .page-section > .section-heading, .sync-section, .drawer-actions, .drawer-footnote, .ba-text) { display: none; }
@@ -596,3 +596,76 @@ html[data-mobile] .bl-flash { position: absolute; pointer-events: none; border-r
   animation: bl-flash 1.6s ease-out; }
 @keyframes bl-flash { from { opacity: .3; } to { opacity: 0; } }
 html[data-mobile] #mobile-settings .seg button { white-space: normal; line-height: 1.3; }
+
+
+/* ---------- 0.5.9 手机端改版(简洁布局;每一项都能在 外观 → 界面布局 里换回 0.5.8 的样子) ----------
+   守着方案 A:不加阴影,不用毛玻璃(滚动时费电),颜色都跟着界面风格、明暗和强调色;标题和名字永远完整显示,太长就换行 */
+
+/* 页面标题放在正文上方(data-title-place="body"):正文上面一个大标题和「阅读 / 编辑中」,
+   顶栏里的标题收起来,小字(笔记本 · 状态,跟着「顶栏小字」)变成一个小胶囊 */
+html[data-mobile] :is(.doc-hero, .scroll-title) { display: none; }
+html[data-mobile][data-layout="clean"][data-title-place="body"] :is(.doc-hero, .scroll-title) { display: block; }
+html[data-mobile][data-layout="clean"][data-title-place="body"] #page-title { display: none; }
+html[data-mobile][data-layout="clean"][data-title-place="body"] .header-meta { min-height: 30px; padding: 5px 11px 5px 9px; border: 1px solid var(--border);
+  border-radius: 15px; background: var(--surface); color: var(--ink); font-size: 12.5px; font-weight: 600; line-height: 1.4; }
+html[data-mobile][data-layout="clean"][data-title-place="body"] #meta-status { color: var(--subtle); font-weight: 500; }
+/* 状态整段换到下一行,不在「已保存」中间断开(「顶栏小字」选「只笔记本」时照样不显示) */
+html[data-mobile][data-layout="clean"][data-title-place="body"]:not([data-header-meta="book"]) #meta-status { display: inline-block; }
+html[data-mobile] .doc-hero { padding: 6px 0 12px; border-bottom: 1px solid var(--border); }
+html[data-mobile] .doc-hero-title { margin: 0 0 8px; font-size: 24px; font-weight: 720; line-height: 1.3; letter-spacing: -.4px; color: var(--ink); overflow-wrap: anywhere; }
+html[data-mobile] .doc-hero-badge { display: inline-block; padding: 2px 8px; border-radius: 6px; background: var(--canvas); color: var(--subtle); font-size: 11.5px; font-weight: 600; }
+html[data-mobile] .doc-hero-badge.editing { background: var(--soft-accent); color: var(--accent); }
+/* 滚过大标题以后浮在正文上面的标题栏:在 #page 里贴顶(sticky),自己不占高度,所以出来时正文不跳;
+   top 是负的 #page 上边距,贴在最上沿 */
+html[data-mobile] .scroll-title { position: sticky; top: -8px; z-index: 3; height: 0; margin: -8px -20px 8px; }
+html[data-mobile] .scroll-title-text { position: absolute; left: 0; right: 0; top: 0; padding: 8px 20px; border-bottom: 1px solid var(--border);
+  background: var(--paper); color: var(--ink); font-size: 15px; font-weight: 650; line-height: 1.35; overflow-wrap: anywhere;
+  visibility: hidden; opacity: 0; transition: opacity .15s, visibility .15s; }
+html[data-mobile] .scroll-title.on .scroll-title-text { visibility: visible; opacity: 1; }
+@media (max-width: 360px) {
+  html[data-mobile] .scroll-title { margin-left: -15px; margin-right: -15px; }
+  html[data-mobile] .scroll-title-text { padding-left: 15px; padding-right: 15px; }
+}
+
+/* 二级标题前的色条(data-h2-bar):画在标题左边,标题本身照常排版换行(粗体、链接、代码不会被拆成几列) */
+html[data-mobile][data-layout="clean"][data-h2-bar] #editor .ProseMirror h2 { position: relative; padding-left: 13px; }
+html[data-mobile][data-layout="clean"][data-h2-bar] #editor .ProseMirror h2:not(.is-empty)::before { content: ""; position: absolute; left: 0; top: .25em;
+  width: 4px; height: .9em; border-radius: 2px; background: var(--ui-grad); }
+
+/* 阅读时的整条底栏(data-read-bar="bar" 时 .read-capsule 加上 .bar):笔记 ＋ 新页面 …… 同步 编辑。浅底细边,没有阴影 */
+html[data-mobile] .read-capsule.bar { left: 12px; right: 12px; height: 52px; padding: 0 5px; gap: 2px; border-radius: 26px; }
+html[data-mobile] .island-btn { display: flex; align-items: center; gap: 6px; height: 42px; padding: 0 13px; border: 0; border-radius: 21px;
+  background: transparent; color: var(--ink); font-size: 14.5px; font-weight: 500; white-space: nowrap; }
+html[data-mobile] .island-btn svg { width: 19px; height: 19px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+html[data-mobile] .island-btn:active { background: var(--canvas); }
+html[data-mobile] #island-drawer svg { color: var(--subtle); }
+html[data-mobile] .island-edit { margin-left: auto; padding: 0 16px 0 14px; background: var(--soft-accent); color: var(--accent); font-weight: 650; }
+html[data-mobile] .island-edit:active { background: var(--soft-accent); }
+html[data-mobile] .island-edit[data-next="edit"] .ic-read, html[data-mobile] .island-edit[data-next="read"] .ic-edit { display: none; }
+html[data-mobile] .read-capsule.bar #sync-box { margin-left: auto; }
+html[data-mobile] .read-capsule.bar #sync-box + .island-edit { margin-left: 0; }
+@media (max-width: 360px) {
+  html[data-mobile] .island-btn { padding: 0 9px; }
+  html[data-mobile] .read-capsule.bar .new-page { padding: 0 8px 0 6px; }
+}
+
+/* 抽屉底部两行(data-drawer-foot="compact"):同步一行;明暗(只留图标)和设置并排一行 */
+html[data-mobile][data-drawer-foot="compact"] .drawer-foot { grid-template-columns: minmax(0, 1fr) auto; column-gap: 4px; }
+html[data-mobile][data-drawer-foot="compact"] #sync-foot { grid-column: 1 / -1; }
+html[data-mobile][data-drawer-foot="compact"] .foot-theme .foot-main { flex: none; }
+html[data-mobile][data-drawer-foot="compact"] .foot-theme .foot-main span { display: none; }
+
+/* 页面大纲:往里缩的是下一级的标题,正在看的那一节亮起来;标题太长就换行 */
+html[data-mobile] .outline-list { display: grid; gap: 2px; margin: 6px -8px 0; }
+html[data-mobile] .outline-item { display: block; width: 100%; min-height: 42px; padding: 9px 10px 9px calc(10px + var(--d, 0) * 16px); border: 0;
+  border-radius: 10px; background: transparent; color: var(--ink); font-size: 15px; line-height: 1.4; text-align: left; overflow-wrap: anywhere; }
+html[data-mobile] .outline-item.top { font-weight: 650; }
+html[data-mobile] .outline-item.on { background: var(--soft-accent); color: var(--accent); }
+html[data-mobile] .outline-empty { margin: 18px 0; text-align: center; font-size: 14px; color: var(--subtle); }
+
+/* 外观设置的分组标签:贴在面板顶上,连面板上边的留白一起盖住(滚过去的设置不会从标签上面露出来) */
+html[data-mobile] .settings-tabs { position: sticky; top: -8px; z-index: 2; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2px;
+  margin: 8px -20px 0; padding: 8px 20px; border-bottom: 1px solid var(--border); background: var(--paper); }
+html[data-mobile] .settings-tabs button { min-height: 36px; padding: 4px 2px; border: 0; border-radius: 10px; background: transparent;
+  color: var(--subtle); font-size: 13px; font-weight: 600; line-height: 1.3; }
+html[data-mobile] .settings-tabs button[aria-selected="true"] { background: var(--soft-accent); color: var(--accent); }
