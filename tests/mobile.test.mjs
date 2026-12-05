@@ -2553,6 +2553,16 @@ test("0.5.9: the drawer follows Gemini's design and keeps every function: logo, 
     assert.deepEqual(await page.locator("#ctx button").allTextContents(), ["✓ 跟随系统", "浅色", "深色"]);
     const [menu, button] = [await page.locator("#ctx").boundingBox(), await theme.boundingBox()];
     assert.ok(menu.y + menu.height <= button.y, "the menu opens above the button");
+    assert.equal(Math.round(menu.x + menu.width), Math.round(button.x + button.width), "its right edge lines up with the button, inside the drawer");
+    // 点菜单外面就关上(长按页面的菜单也一样)
+    await page.mouse.click(150, 500);
+    assert.equal(await page.locator("#ctx").isVisible(), false);
+    await page.locator("#notes-list .tree-page").first().dispatchEvent("contextmenu", { clientX: 100, clientY: 150 });
+    assert.equal(await page.locator("#ctx").isVisible(), true);
+    await page.mouse.click(150, 500);
+    assert.equal(await page.locator("#ctx").isVisible(), false);
+    assert.equal(await page.locator("#mobile-drawer").isVisible(), true);
+    await theme.click();
     await page.click('#ctx [data-act="dark"]');
     assert.equal(await rootAttr(page, "data-theme"), "dark");
     assert.equal(await theme.getAttribute("aria-label"), "明暗:深色");

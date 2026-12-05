@@ -7,7 +7,7 @@ import { setSelectionBar, setFormatBarItems } from "./formatbar.js";
 import { setLinkPrompt, setTaskCommand } from "./toolbar.js";
 import { ACCENTS, applyAccent, tidyAccent, parseAccent } from "./accent.js";
 import { makeSharedColorTools, setColorLibrarySaver, refreshSharedColors } from "./sharedcolors.js";
-import { ask, askText, closeDialog, dialogOpen, openMenu, toast } from "./ui.js";
+import { ask, askText, closeDialog, closeMenu, dialogOpen, openMenu, toast } from "./ui.js";
 import { setPageLinkHost, pageNamesChanged, applyPageLinkSettings, linkIndex, linkPosition } from "./pagelinkview.js";
 import { resolveTarget, retarget, fileName, backlinks } from "./pagelinks.js";
 import { BOOK_ICONS, bookIcon, iconColor } from "./bookicons.js";
@@ -1002,6 +1002,8 @@ el("dock-insert").addEventListener("click", () => {
 });
 // 点菜单里的按钮不抢编辑器的焦点:键盘不收起,选区还在
 el("ctx").addEventListener("pointerdown", (e) => { if (e.target.closest("button")) e.preventDefault(); });
+// 点菜单外面就关上菜单,和电脑版一样(0.5.9;以前只能点菜单里的一项或按返回键)
+document.addEventListener("pointerdown", (e) => { if (!e.target.closest("#ctx")) closeMenu(); });
 
 // 删掉的是正在看的页面就打开相邻的一页,别的页面只从名单里拿掉,正在编辑的这页不动
 async function deletePage(book, name) {
@@ -2016,13 +2018,14 @@ for (const a of ACCENTS) {
 }
 for (const b of el("ui-styles").children) b.addEventListener("click", () => setLook({ ui: b.dataset.ui }));
 for (const b of document.querySelectorAll("[data-theme-choice]")) b.addEventListener("click", () => setLook({ theme: b.dataset.themeChoice }));
-// 抽屉底部的明暗按钮(简洁布局):图标是现在选的,点了在按钮上方弹出三个选项
+// 抽屉底部的明暗按钮(简洁布局):图标是现在选的,点了在按钮上方弹出三个选项,右边和按钮对齐,不出抽屉
 el("drawer-theme-btn").addEventListener("click", (e) => {
   const r = e.currentTarget.getBoundingClientRect();
   openMenu(Object.entries(THEME_NAMES).map(([theme, name]) => ({
     id: theme, label: (theme === look.theme ? "✓ " : "") + name, act: () => setLook({ theme }),
-  })), r.left, r.top);
+  })), r.right, r.top);
   const menu = el("ctx");
+  menu.style.left = Math.max(4, r.right - menu.offsetWidth) + "px";
   menu.style.top = Math.max(4, r.top - menu.offsetHeight - 6) + "px";
 });
 el("look-stars").addEventListener("change", (e) => setLook({ stars: e.target.checked }));
