@@ -7,7 +7,7 @@ import { setSelectionBar, setFormatBarItems } from "./formatbar.js";
 import { setLinkPrompt, setTaskCommand } from "./toolbar.js";
 import { ACCENTS, applyAccent, tidyAccent, parseAccent } from "./accent.js";
 import { makeSharedColorTools, setColorLibrarySaver, refreshSharedColors } from "./sharedcolors.js";
-import { ask, askText, closeDialog, dialogOpen, openMenu, toast } from "./ui.js";
+import { ask, askText, closeDialog, closeMenu, dialogOpen, openMenu, toast } from "./ui.js";
 import { setPageLinkHost, pageNamesChanged, applyPageLinkSettings, linkIndex, linkPosition } from "./pagelinkview.js";
 import { resolveTarget, retarget, fileName, backlinks } from "./pagelinks.js";
 import { BOOK_ICONS, bookIcon, iconColor } from "./bookicons.js";
@@ -15,6 +15,7 @@ import { applyExpandSettings, setExpandHost } from "./expand.js";
 import { DEFAULT_SHARE_PAGE, SHARE_PAGE_NAME, shareLines, shareBlock, insertShare, shareSkippedText } from "./share.js";
 import { attachmentMarkdown, imageMarkdown } from "./attachments.js";
 import { fillVars, CURSOR } from "./vars.js";
+import { revealFolds } from "./foldblocks.js";
 
 const invoke = window.__TAURI__?.core?.invoke;
 const el = (id) => document.getElementById(id);
@@ -215,7 +216,7 @@ function renderDrawer() {
         const chevron = document.createElement("i");
         chevron.className = "tree-chev";
         chevron.setAttribute("aria-hidden", "true");
-        chevron.textContent = b.name === bookName ? "⌄" : "›";
+        chevron.textContent = b.name === bookName ? "▾" : "▸";
         const count = document.createElement("small");
         count.className = "tree-count";
         count.textContent = String(b.notes.length);
@@ -333,6 +334,8 @@ function render() {
     return arrow;
   })());
   el("page-title").textContent = selected?.name || "空笔记本";
+  el("doc-hero-title").textContent = el("page-title").textContent;
+  el("scroll-title-text").textContent = el("page-title").textContent;
   el("meta-book").textContent = book?.name || "默认笔记本";
   renderDrawer();
   renderBookManager();
@@ -343,6 +346,10 @@ function render() {
   const raw = !!selected?.sourceOnly;
   if (view) view.setProps({ editable: () => editable && !raw });
   el("editor").hidden = raw;
+  // 源码模式时整个编辑区收起来:它占着一屏高(min-height: 100%),源码会被挤到一屏以下。
+  // 源码框自己滚动,浮着的标题栏会挡住它最上面几行,所以源码模式不浮出标题栏
+  el("main").hidden = raw;
+  el("scroll-title").hidden = raw;
   source.hidden = !raw;
   source.readOnly = !editable;
   el("mode").disabled = !selected || selected.unreadable;
@@ -355,6 +362,15 @@ function render() {
   el("mode-icon").disabled = el("mode").disabled;
   el("mode-icon").setAttribute("aria-pressed", String(reading));
   el("mode-icon").setAttribute("aria-label", reading ? "阅读中,点了编辑" : "编辑中,点了阅读");
+  // 正文上方大标题下面的「阅读模式 / 编辑中」(打不开的页面是「只能看」),底栏「编辑」按钮跟着阅读和编辑换字
+  el("doc-hero-mode").hidden = !selected;
+  el("doc-hero-mode").textContent = selected?.unreadable ? "只能看" : reading ? "阅读模式" : "编辑中";
+  el("doc-hero-mode").classList.toggle("editing", canEdit);
+  const islandEdit = el("island-edit");
+  islandEdit.disabled = el("mode").disabled;
+  islandEdit.dataset.next = reading ? "edit" : "read";
+  islandEdit.querySelector("span").textContent = reading ? "编辑" : "阅读";
+  islandEdit.setAttribute("aria-label", reading ? "编辑这一页" : "回到阅读");
   toolbar.hidden = !canEdit || raw;
   toolbar.inert = switching;
   el("add-note").disabled = !book || switching;
@@ -385,7 +401,8 @@ function showMeta() {
 }
 
 // 两种布局用同一批按钮,只是放的地方不同:经典布局放回 0.5.2 的位置;简洁布局里
-// 同步按钮在顶栏(设置里选了顶栏)、工具栏右边(编辑时)或右下角胶囊(阅读时),新建页面按钮在胶囊里或悬浮
+// 同步按钮在顶栏(设置里选了顶栏)、工具栏右边(编辑时)或阅读时的底栏,新建页面按钮在底栏里或悬浮。
+// 阅读时的底栏(0.5.9):「笔记 ＋ 新页面 …… 同步 编辑」
 const put = (parent, node, before = null) => { if (node.parentNode !== parent) parent.insertBefore(node, before); };
 function placeControls() {
   const syncBox = el("sync-box");
@@ -405,17 +422,15 @@ function placeControls() {
   }
   const docked = !toolbar.hidden;
   if (look.sync_button_place === "top") put(document.querySelector(".app-header"), syncBox, el("open-more"));
-  else put(docked ? dockFixed : capsule, syncBox);
-  if (look.new_page_button === "capsule") put(capsule, newPage, capsule.firstChild);
+  else if (docked) put(dockFixed, syncBox);
+  else put(capsule, syncBox, el("island-edit"));
+  if (look.new_page_button === "capsule") put(capsule, newPage, el("island-drawer").nextSibling);
   else put(document.body, newPage, toolbar);
   put(el("format-bar").parentElement, el("block-actions"), dockFixed);
   put(dockFixed, el("hide-keyboard"), el("dock-sep"));
   put(el("sync-foot"), el("mobile-sync-now"));
-  const hasNew = newPage.parentNode === capsule;
-  const hasSync = syncBox.parentNode === capsule;
-  el("capsule-div").hidden = !(hasNew && hasSync);
   // 编辑时只有工具栏;新建页面在「更多」里
-  capsule.hidden = docked || !(hasNew || hasSync);
+  capsule.hidden = docked;
   placeFab();
 }
 
@@ -579,6 +594,7 @@ document.addEventListener("keydown", (e) => {
     return;
   }
   if (e.key === "Escape" && !backlinksSheet.hidden) showBacklinksSheet(false);
+  else if (e.key === "Escape" && !outlineSheet.hidden) showOutline(false);
   else if (e.key === "Escape" && !moreSheet.hidden) showMore(false);
   else if (e.key === "Escape" && !settingsSheet.hidden) showSettings(false);
   else if (e.key === "Escape" && !drawer.hidden) toggleDrawer(false);
@@ -821,6 +837,140 @@ function showMore(open) {
 }
 el("open-more").addEventListener("click", () => showMore(true));
 el("more-backdrop").addEventListener("click", () => showMore(false));
+
+// ---- 页面大纲(0.5.9):这一页的一到三级标题,点一下滚过去,正在看的那一节亮起来 ----
+// 标题从编辑器的文档里找(和电脑版的悬浮目录一样,引用、列表里的也算);源码模式的页面编辑器里还是别的页面,
+// 所以从源码里找 # 开头的行(代码块里的不算)
+const outlineSheet = el("outline-sheet");
+let outlineItems = [];
+function pageHeadings() {
+  const list = [];
+  if (!selected) return list;
+  if (selected.sourceOnly) {
+    let fence = "";
+    let offset = 0;
+    for (const line of source.value.split("\n")) {
+      const mark = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
+      if (fence) { if (mark && mark[0] === fence[0] && mark.length >= fence.length) fence = ""; }
+      else if (mark) fence = mark;
+      else {
+        const h = /^ {0,3}(#{1,3})[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$/.exec(line);
+        if (h?.[2]) list.push({ level: h[1].length, text: h[2], offset });
+      }
+      offset += line.length + 1;
+    }
+    return list;
+  }
+  view?.state.doc.descendants((node, pos) => {
+    if (node.type.name === "heading") {
+      const text = node.textContent.trim();
+      if (text && node.attrs.level <= 3) list.push({ level: node.attrs.level, text, pos });
+      return false;
+    }
+    return !node.isTextblock;
+  });
+  return list;
+}
+// 页面标题放在正文上方时,大标题滚出去以后浮在正文上面的标题栏有多高(不是这种布局时是 0)
+const coverHeight = () => el("scroll-title-text").offsetHeight;
+// 编辑时光标不躲到浮着的标题栏下面:打字的那一行在标题栏底下(或者更上面)时,编辑器把它滚到标题栏下面。
+// 标题栏的高度跟着标题换行、换布局、源码模式收起、转屏变,所以盯着它的大小
+let covered = 0;
+function fitScrollMargin() {
+  const cover = coverHeight();
+  if (!view || cover === covered) return;
+  covered = cover;
+  view.setProps({ scrollThreshold: { top: cover, right: 0, bottom: 0, left: 0 }, scrollMargin: { top: 5 + cover, right: 5, bottom: 5, left: 5 } });
+}
+new ResizeObserver(fitScrollMargin).observe(el("scroll-title-text"));
+// 标题在 #page 里的位置(滚动到哪儿它正好在最上面,让开浮着的标题栏)
+function headingScroll(dom) {
+  const page = el("page");
+  const y = (node) => page.scrollTop + node.getBoundingClientRect().top - page.getBoundingClientRect().top;
+  let top = y(dom) - 8;
+  const cover = coverHeight();
+  if (cover) {
+    // 滚过了大标题,标题栏才出来;没滚过就不用让
+    const heroEnd = y(el("doc-hero-title")) + el("doc-hero-title").offsetHeight;
+    top = top - cover >= heroEnd ? top - cover : Math.min(top, heroEnd - 1);
+  }
+  return Math.max(0, Math.min(Math.round(top), page.scrollHeight - page.clientHeight));
+}
+// 正在看的是哪一节:最后一个已经滚到正文顶上的标题
+function currentHeading(list) {
+  const line = el("page").getBoundingClientRect().top + coverHeight() + 40;
+  let at = -1;
+  list.forEach((h, i) => { if ((view.nodeDOM(h.pos)?.getBoundingClientRect?.().top ?? Infinity) <= line) at = i; });
+  return at;
+}
+function showOutline(open) {
+  const box = el("outline-list");
+  if (open) {
+    outlineItems = pageHeadings();
+    if (!outlineItems.length) {
+      const empty = document.createElement("p");
+      empty.className = "outline-empty";
+      empty.textContent = selected ? "这一页没有标题" : "还没有页面";
+      box.replaceChildren(empty);
+    } else {
+      const top = Math.min(...outlineItems.map((h) => h.level));
+      const on = selected.sourceOnly ? -1 : currentHeading(outlineItems);
+      box.replaceChildren(...outlineItems.map((h, i) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "outline-item" + (h.level === top ? " top" : "") + (i === on ? " on" : "");
+        b.dataset.i = String(i);
+        b.style.setProperty("--d", String(h.level - top));
+        b.textContent = h.text;
+        if (i === on) b.setAttribute("aria-current", "location");
+        return b;
+      }));
+    }
+  }
+  outlineSheet.hidden = !open;
+  el("outline-backdrop").hidden = !open;
+  el("open-outline").setAttribute("aria-expanded", String(open));
+  if (open) box.querySelector(".on")?.scrollIntoView({ block: "center" });
+}
+function jumpToHeading(h) {
+  showOutline(false);
+  const page = el("page");
+  if (h.offset != null) {
+    // 源码模式:源码框自己滚动。先让源码框的顶到正文最上面,再把这一行滚到源码框顶上;
+    // 这一行在框里多高,用一个看不见的、排版一样的副本量
+    page.scrollTop += source.getBoundingClientRect().top - page.getBoundingClientRect().top;
+    const style = getComputedStyle(source);
+    const copy = document.createElement("div");
+    copy.style.cssText = `position:absolute;left:0;top:0;visibility:hidden;box-sizing:border-box;padding:0;width:${source.clientWidth}px;`
+      + `white-space:pre-wrap;overflow-wrap:anywhere;font:${style.font};letter-spacing:${style.letterSpacing};tab-size:${style.tabSize}`;
+    copy.textContent = source.value.slice(0, h.offset);
+    document.body.append(copy);
+    source.scrollTop = Math.max(0, (h.offset ? copy.offsetHeight : 0) - coverHeight());
+    copy.remove();
+    return;
+  }
+  revealFolds(view, h.pos);
+  const dom = view.nodeDOM(h.pos);
+  if (!dom?.getBoundingClientRect) return;
+  const go = () => { page.scrollTop = headingScroll(dom); };
+  go();
+  // 很长的页面只排版看得见的部分:滚过去以后那一段才排好,标题可能挪了位置,再对一次
+  requestAnimationFrame(() => requestAnimationFrame(go));
+}
+el("outline-list").addEventListener("click", (e) => {
+  const h = outlineItems[Number(e.target.closest(".outline-item")?.dataset.i)];
+  if (h) jumpToHeading(h);
+});
+el("open-outline").addEventListener("click", () => showOutline(true));
+el("close-outline").addEventListener("click", () => showOutline(false));
+el("outline-backdrop").addEventListener("click", () => showOutline(false));
+// 大标题滚出去以后,浮出标题栏(只有页面标题放在正文上方时看得见,见 mobile.css 的 .scroll-title)
+new IntersectionObserver(([entry]) => {
+  el("scroll-title").classList.toggle("on", !entry.isIntersecting && entry.boundingClientRect.top < (entry.rootBounds?.top ?? 0));
+}, { root: el("page") }).observe(el("doc-hero-title"));
+// 整条底栏:「笔记」打开抽屉,「编辑 / 阅读」和顶栏的阅读编辑按钮一样
+el("island-drawer").addEventListener("click", () => toggleDrawer(true));
+el("island-edit").addEventListener("click", () => void toggleMode());
 for (const [id, act] of [
   ["more-find", () => showFind(true)],
   ["more-image", () => el("insert-image").click()],
@@ -852,6 +1002,8 @@ el("dock-insert").addEventListener("click", () => {
 });
 // 点菜单里的按钮不抢编辑器的焦点:键盘不收起,选区还在
 el("ctx").addEventListener("pointerdown", (e) => { if (e.target.closest("button")) e.preventDefault(); });
+// 点菜单外面就关上菜单,和电脑版一样(0.5.9;以前只能点菜单里的一项或按返回键)
+document.addEventListener("pointerdown", (e) => { if (!e.target.closest("#ctx")) closeMenu(); });
 
 // 删掉的是正在看的页面就打开相邻的一页,别的页面只从名单里拿掉,正在编辑的这页不动
 async function deletePage(book, name) {
@@ -1012,6 +1164,7 @@ function setSorting(on) {
   button.setAttribute("aria-pressed", String(on));
   el("tree-sort").setAttribute("aria-pressed", String(on));
   el("tree-sort").setAttribute("aria-label", on ? "排好了" : "调整页面顺序");
+  el("tree-sort").querySelector("span").textContent = on ? "完成" : "排序";
   el("sort-hint").hidden = !on;
   drawer.classList.toggle("sorting", on);
   if (on) el("note-filter").value = "";
@@ -1498,14 +1651,15 @@ function syncAgo(time) {
   return String(time).slice(5, 16);
 }
 
-// 简洁布局里别处的同步状态:抽屉底部的同步行、「更多」里的立即同步和同步设置
+// 简洁布局里别处的同步状态:抽屉底部的同步小条、「更多」里的立即同步和同步设置
 function showSyncRows() {
   const on = syncSettings.enabled;
   const k = syncKind;
   setSyncGlyph(el("drawer-sync-glyph"), on ? k : null);
   if (!on) el("drawer-sync-glyph").textContent = "○";
-  el("drawer-sync-text").textContent = !on ? "未开启" :
-    SYNC_LABELS[k] + (k === "synced" && lastSyncTime ? " · " + syncAgo(lastSyncTime) : "");
+  const ago = on && k === "synced" && lastSyncTime ? " · " + syncAgo(lastSyncTime) : "";
+  el("drawer-sync-text").replaceChildren(...[on ? SYNC_LABELS[k] : "同步未开启", ago].filter(Boolean)
+    .map((text) => Object.assign(document.createElement("span"), { textContent: text })));
   setSyncGlyph(el("more-sync-glyph"), on ? k : null);
   el("more-sync-label").textContent = on ? "立即同步" : "重新读取";
   el("more-sync-state").textContent = on ? SYNC_LABELS[k] : "未开启";
@@ -1667,6 +1821,7 @@ document.addEventListener("visibilitychange", () => {
 const LOOK_KEY = "minipad-mobile-look";
 const UI_STYLES = ["starry", "material", "paper", "classic"];
 const THEMES = ["system", "light", "dark"];
+const THEME_NAMES = { system: "跟随系统", light: "浅色", dark: "深色" };
 const systemDark = window.matchMedia("(prefers-color-scheme: dark)");
 const settingsSheet = el("mobile-settings");
 const settingsBackdrop = el("settings-backdrop");
@@ -1719,7 +1874,7 @@ function loadLook() {
     // 界面布局(0.5.4):简洁(方案 A,默认)或经典(0.5.2 原样),后面几项是简洁布局里的摆法
     layout: saved.layout === "classic" ? "classic" : "clean",
     header_meta: ["book", "off"].includes(saved.header_meta) ? saved.header_meta : "full",
-    // 代替原来的开关 fab:关掉过的(fab=false)是「不显示」,其余是「底部胶囊」
+    // 代替原来的开关 fab:关掉过的(fab=false)是「不显示」,其余是「底部」
     new_page_button: ["capsule", "fab", "off"].includes(saved.new_page_button) ? saved.new_page_button : saved.fab === false ? "off" : "capsule",
     sync_button_place: saved.sync_button_place === "top" ? "top" : "bottom",
     drawer_tree: saved.drawer_tree === "current" ? "current" : "all",
@@ -1798,6 +1953,8 @@ function applyLook() {
   document.querySelector('meta[name="theme-color"]')?.setAttribute("content", getComputedStyle(root).getPropertyValue("--paper").trim());
   for (const b of el("ui-styles").children) b.setAttribute("aria-checked", String(b.dataset.ui === look.ui));
   for (const b of document.querySelectorAll("[data-theme-choice]")) b.setAttribute("aria-pressed", String(b.dataset.themeChoice === look.theme));
+  el("drawer-theme-btn").dataset.choice = look.theme;
+  el("drawer-theme-btn").setAttribute("aria-label", "明暗:" + THEME_NAMES[look.theme]);
   for (const b of el("look-accent").children) b.setAttribute("aria-checked", String(b.dataset.color === look.accent));
   for (const row of settingsSheet.querySelectorAll("[data-ui-only]")) row.hidden = row.dataset.uiOnly !== look.ui;
   el("look-stars").checked = look.stars;
@@ -1861,6 +2018,16 @@ for (const a of ACCENTS) {
 }
 for (const b of el("ui-styles").children) b.addEventListener("click", () => setLook({ ui: b.dataset.ui }));
 for (const b of document.querySelectorAll("[data-theme-choice]")) b.addEventListener("click", () => setLook({ theme: b.dataset.themeChoice }));
+// 抽屉底部的明暗按钮(简洁布局):图标是现在选的,点了在按钮上方弹出三个选项,右边和按钮对齐,不出抽屉
+el("drawer-theme-btn").addEventListener("click", (e) => {
+  const r = e.currentTarget.getBoundingClientRect();
+  openMenu(Object.entries(THEME_NAMES).map(([theme, name]) => ({
+    id: theme, label: (theme === look.theme ? "✓ " : "") + name, act: () => setLook({ theme }),
+  })), r.right, r.top);
+  const menu = el("ctx");
+  menu.style.left = Math.max(4, r.right - menu.offsetWidth) + "px";
+  menu.style.top = Math.max(4, r.top - menu.offsetHeight - 6) + "px";
+});
 el("look-stars").addEventListener("change", (e) => setLook({ stars: e.target.checked }));
 el("look-cats").addEventListener("change", (e) => setLook({ cats: e.target.checked }));
 for (const [box, attr, field] of [
@@ -2047,22 +2214,46 @@ function showSettings(open) {
     showShareOptions();
     if (!drawer.hidden) toggleDrawer(false);
     el("close-settings").focus();
+    markSettingsTab();
   }
 }
 el("open-settings").addEventListener("click", () => showSettings(true));
 el("close-settings").addEventListener("click", () => showSettings(false));
 settingsBackdrop.addEventListener("click", () => showSettings(false));
+
+// 外观设置顶上的分组标签(0.5.9):点一下把那一组滚到标签下面;滚动时亮起正在看的那一组
+const settingsTabs = el("settings-tabs");
+const tabSection = (b) => el(b.dataset.target);
+function markSettingsTab() {
+  if (look.layout === "classic" || settingsSheet.hidden) return;
+  const line = settingsSheet.getBoundingClientRect().top + settingsTabs.offsetHeight + 12;
+  const tabs = [...settingsTabs.children];
+  let on = tabs[0];
+  for (const b of tabs) if (tabSection(b).getBoundingClientRect().top <= line) on = b;
+  for (const b of tabs) b.setAttribute("aria-selected", String(b === on));
+}
+settingsTabs.addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-target]");
+  if (!b) return;
+  const top = settingsSheet.scrollTop + tabSection(b).getBoundingClientRect().top - settingsSheet.getBoundingClientRect().top - settingsTabs.offsetHeight - 6;
+  settingsSheet.scrollTo({ top, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+});
+let tabFrame = 0;
+settingsSheet.addEventListener("scroll", () => {
+  if (!tabFrame) tabFrame = requestAnimationFrame(() => { tabFrame = 0; markSettingsTab(); });
+}, { passive: true });
 applyLook();
 
-// ---- 返回键(0.4.5):按一次关掉最上面开着的一层,顺序是 对话框 → 菜单和弹窗 → 谁链接了这页 → 查找栏 → 「更多」 → 笔记本管理 → 同步设置 → 外观设置 → 抽屉。
+// ---- 返回键(0.4.5):按一次关掉最上面开着的一层,顺序是 对话框 → 菜单和弹窗 → 谁链接了这页 → 页面大纲 → 查找栏 → 「更多」 → 笔记本管理 → 同步设置 → 外观设置 → 抽屉。
 // 只在有东西开着时才接管返回键(Tauri 的 onBackButtonPress),全关了就交还,返回键照常让应用退到后台。
 const syncSheet = el("mobile-webdav-settings");
 const openMenus = () => [...document.querySelectorAll(".menu:not([hidden])")];
-const layerOpen = () => dialogOpen() || openMenus().length > 0 || !backlinksSheet.hidden || !findPanel.hidden || !moreSheet.hidden || !booksSheet.hidden || !syncSheet.hidden || !settingsSheet.hidden || !drawer.hidden;
+const layerOpen = () => dialogOpen() || openMenus().length > 0 || !backlinksSheet.hidden || !outlineSheet.hidden || !findPanel.hidden || !moreSheet.hidden || !booksSheet.hidden || !syncSheet.hidden || !settingsSheet.hidden || !drawer.hidden;
 function closeTopLayer() {
   if (dialogOpen()) closeDialog(false);
   else if (openMenus().length) for (const menu of openMenus()) menu.hidden = true;
   else if (!backlinksSheet.hidden) showBacklinksSheet(false);
+  else if (!outlineSheet.hidden) showOutline(false);
   else if (!findPanel.hidden) showFind(false);
   else if (!moreSheet.hidden) showMore(false);
   else if (!booksSheet.hidden) showBookManager(false);
@@ -2144,7 +2335,7 @@ function showDebug(d) {
 const fab = el("new-page");
 function placeFab() {
   let bottom = el("page").getBoundingClientRect().bottom;
-  // 简洁布局右下角有胶囊(比如只放同步按钮)时停在它上面
+  // 简洁布局阅读时有底栏,停在它上面
   const capsule = el("read-capsule");
   if (capsule.getClientRects().length) bottom = Math.min(bottom, capsule.getBoundingClientRect().top);
   document.documentElement.style.setProperty("--fab-bottom", Math.max(0, Math.round(window.innerHeight - bottom)) + 16 + "px");
@@ -2181,6 +2372,7 @@ async function start() {
       emptyBold: () => {},
     });
     view = editorDebug().view;
+    fitScrollMargin();
     setMobileLocalPathEnabled(look.local_path_enabled);
     view.dom.addEventListener("open-find", () => showFind(true));
     if (!invoke) throw new Error("请使用 Android 应用打开");

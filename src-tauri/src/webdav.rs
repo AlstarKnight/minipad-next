@@ -307,7 +307,13 @@ impl WebdavClient {
 
     fn send(&self, req: RequestBuilder, accepted: &[StatusCode]) -> Result<Response, String> {
         let key = self.root.as_str().to_string();
-        if let Some(until) = retry_store().lock().unwrap().get(&key).copied() {
+        let now = Instant::now();
+        let mut retry = retry_store()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        // 账号或服务器地址切换较多时，过期的退避项不应无限留在全局表中。
+        retry.retain(|_, until| *until > now);
+        if let Some(until) = retry.get(&key).copied() {
             if let Some(remaining) = until.checked_duration_since(Instant::now()) {
                 return Err(format!(
                     "WebDAV 请求太频繁，请 {} 秒后重试",
@@ -315,6 +321,7 @@ impl WebdavClient {
                 ));
             }
         }
+        drop(retry);
         let response = req.send().map_err(|e| {
             if let Some(message) = tls_failure(&e) {
                 message.to_string()
@@ -338,7 +345,7 @@ impl WebdavClient {
             );
             retry_store()
                 .lock()
-                .unwrap()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
                 .insert(key, Instant::now() + Duration::from_secs(seconds));
             return Err(format!(
                 "WebDAV 请求太频繁（HTTP {}），请 {seconds} 秒后重试",
