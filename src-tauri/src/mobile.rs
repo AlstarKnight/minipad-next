@@ -37,12 +37,18 @@ fn mobile_read_note(app: AppHandle, book: String, name: String) -> Result<notes:
 #[tauri::command(async)]
 fn mobile_create_book(app: AppHandle, name: String) -> Result<String, String> {
     let _order = notes::io_order();
+    let _write = crate::syncer::WRITE_LOCK
+        .lock()
+        .map_err(|e| e.to_string())?;
     notes::create_book(&root(&app)?, &name)
 }
 
 #[tauri::command(async)]
 fn mobile_create_note(app: AppHandle, book: String, name: String) -> Result<String, String> {
     let _order = notes::io_order();
+    let _write = crate::syncer::WRITE_LOCK
+        .lock()
+        .map_err(|e| e.to_string())?;
     let dir = notes::book_dir(&root(&app)?, &book)?;
     if !dir.is_dir() {
         return Err("笔记本不存在".into());
@@ -252,6 +258,9 @@ fn mobile_save_image(
     if !dir.is_dir() {
         return Err("笔记本不存在".into());
     }
+    let _write = crate::syncer::WRITE_LOCK
+        .lock()
+        .map_err(|e| e.to_string())?;
     let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S-%3f").to_string();
     crate::images::save(&dir, &bytes, ext, &stamp)
 }
@@ -298,6 +307,9 @@ fn mobile_place_shared(
     max_mb: u64,
 ) -> Result<Vec<PlacedFile>, String> {
     let _order = notes::io_order();
+    let _write = crate::syncer::WRITE_LOCK
+        .lock()
+        .map_err(|e| e.to_string())?;
     let dir = notes::book_dir(&root(&app)?, &book)?;
     if !dir.is_dir() {
         return Err("笔记本不存在".into());
@@ -350,6 +362,9 @@ fn mobile_place_shared(
 #[tauri::command(async)]
 fn mobile_remove_assets(app: AppHandle, book: String, paths: Vec<String>) -> Result<(), String> {
     let _order = notes::io_order();
+    let _write = crate::syncer::WRITE_LOCK
+        .lock()
+        .map_err(|e| e.to_string())?;
     let dir = notes::book_dir(&root(&app)?, &book)?;
     for rel in paths {
         if let Some(file) = crate::images::resolve_asset(&dir, &rel) {

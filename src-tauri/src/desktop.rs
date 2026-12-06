@@ -1458,8 +1458,11 @@ fn save_note(
 #[tauri::command(async)]
 fn create_note(app: AppHandle, book: String, name: String) -> Result<String, String> {
     let _order = notes::io_order();
-    let dir = notes::book_dir(&current_notes_dir(&app), &book)?;
     maybe_backup(&app);
+    let _write = crate::syncer::WRITE_LOCK
+        .lock()
+        .map_err(|e| e.to_string())?;
+    let dir = notes::book_dir(&current_notes_dir(&app), &book)?;
     notes::create_note(&dir, &name)
 }
 
@@ -1467,6 +1470,9 @@ fn create_note(app: AppHandle, book: String, name: String) -> Result<String, Str
 fn rename_note(app: AppHandle, book: String, old: String, new: String) -> Result<String, String> {
     let _order = notes::io_order();
     maybe_backup(&app);
+    let _write = crate::syncer::WRITE_LOCK
+        .lock()
+        .map_err(|e| e.to_string())?;
     notes::rename_note(&current_notes_dir(&app), &book, &old, &new)
 }
 
@@ -1474,6 +1480,9 @@ fn rename_note(app: AppHandle, book: String, old: String, new: String) -> Result
 fn delete_note(app: AppHandle, book: String, name: String) -> Result<(), String> {
     let _order = notes::io_order();
     maybe_backup(&app);
+    let _write = crate::syncer::WRITE_LOCK
+        .lock()
+        .map_err(|e| e.to_string())?;
     notes::move_to_trash(&current_notes_dir(&app), &book, &name)
 }
 
@@ -1481,6 +1490,9 @@ fn delete_note(app: AppHandle, book: String, name: String) -> Result<(), String>
 #[tauri::command(async)]
 fn delete_if_empty(app: AppHandle, book: String, name: String) -> Result<bool, String> {
     let _order = notes::io_order();
+    let _write = crate::syncer::WRITE_LOCK
+        .lock()
+        .map_err(|e| e.to_string())?;
     notes::delete_if_empty(&current_notes_dir(&app), &book, &name)
 }
 
@@ -1489,6 +1501,9 @@ fn delete_if_empty(app: AppHandle, book: String, name: String) -> Result<bool, S
 fn move_note(app: AppHandle, book: String, name: String, target: String) -> Result<String, String> {
     let _order = notes::io_order();
     maybe_backup(&app);
+    let _write = crate::syncer::WRITE_LOCK
+        .lock()
+        .map_err(|e| e.to_string())?;
     let root = current_notes_dir(&app);
     let new = notes::move_note(&root, &book, &name, &target)?;
     // 页面里的图片(assets/…)也复制到那个笔记本,不然移过去就看不到了
@@ -1532,6 +1547,9 @@ fn save_image(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result<String
     if !s.image_paste {
         return Err("粘贴图片已经关掉了,可以在 设置 → 编辑 里打开".into());
     }
+    let _write = crate::syncer::WRITE_LOCK
+        .lock()
+        .map_err(|e| e.to_string())?;
     let dir = notes::book_dir(&notes_dir(&app, &s), &meta.book)?;
     if !dir.is_dir() {
         return Err("找不到这个笔记本".into());
@@ -1581,6 +1599,9 @@ fn save_attachment(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result<S
     if !s.attachment_drop {
         return Err("拖进来的文件存成附件已经关掉了,可以在 设置 → 编辑 里打开".into());
     }
+    let _write = crate::syncer::WRITE_LOCK
+        .lock()
+        .map_err(|e| e.to_string())?;
     let dir = notes::book_dir(&notes_dir(&app, &s), &meta.book)?;
     if !dir.is_dir() {
         return Err("找不到这个笔记本".into());
@@ -1621,6 +1642,9 @@ fn save_attachment(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result<S
 #[tauri::command(async)]
 fn discard_attachment(app: AppHandle, book: String, id: String) -> Result<(), String> {
     let _order = notes::io_order();
+    let _write = crate::syncer::WRITE_LOCK
+        .lock()
+        .map_err(|e| e.to_string())?;
     let dir = notes::book_dir(&current_notes_dir(&app), &book)?;
     let part = attachment_part(&dir, &id)?;
     match fs::remove_file(part) {
@@ -1679,6 +1703,9 @@ fn save_meta(
 fn create_book(app: AppHandle, name: String) -> Result<String, String> {
     let _order = notes::io_order();
     maybe_backup(&app);
+    let _write = crate::syncer::WRITE_LOCK
+        .lock()
+        .map_err(|e| e.to_string())?;
     notes::create_book(&current_notes_dir(&app), &name)
 }
 
@@ -1686,6 +1713,9 @@ fn create_book(app: AppHandle, name: String) -> Result<String, String> {
 fn rename_book(app: AppHandle, old: String, new: String) -> Result<String, String> {
     let _order = notes::io_order();
     maybe_backup(&app);
+    let _write = crate::syncer::WRITE_LOCK
+        .lock()
+        .map_err(|e| e.to_string())?;
     notes::rename_book(&current_notes_dir(&app), &old, &new)
 }
 
@@ -1693,6 +1723,9 @@ fn rename_book(app: AppHandle, old: String, new: String) -> Result<String, Strin
 fn delete_book(app: AppHandle, name: String) -> Result<(), String> {
     let _order = notes::io_order();
     maybe_backup(&app);
+    let _write = crate::syncer::WRITE_LOCK
+        .lock()
+        .map_err(|e| e.to_string())?;
     notes::delete_book(&current_notes_dir(&app), &name)
 }
 
@@ -1715,6 +1748,9 @@ struct Restored {
 fn trash_restore(app: AppHandle, id: String) -> Result<Restored, String> {
     let _order = notes::io_order();
     maybe_backup(&app);
+    let _write = crate::syncer::WRITE_LOCK
+        .lock()
+        .map_err(|e| e.to_string())?;
     let (book, name) = notes::restore_trash(&current_notes_dir(&app), &id)?;
     Ok(Restored { book, name })
 }
@@ -1724,6 +1760,9 @@ fn trash_restore(app: AppHandle, id: String) -> Result<Restored, String> {
 fn trash_purge(app: AppHandle, id: String) -> Result<(), String> {
     let _order = notes::io_order();
     maybe_backup(&app);
+    let _write = crate::syncer::WRITE_LOCK
+        .lock()
+        .map_err(|e| e.to_string())?;
     notes::purge_trash(&current_notes_dir(&app), &id)
 }
 
@@ -1731,6 +1770,9 @@ fn trash_purge(app: AppHandle, id: String) -> Result<(), String> {
 fn trash_empty(app: AppHandle) -> Result<usize, String> {
     let _order = notes::io_order();
     maybe_backup(&app);
+    let _write = crate::syncer::WRITE_LOCK
+        .lock()
+        .map_err(|e| e.to_string())?;
     notes::empty_trash(&current_notes_dir(&app))
 }
 
@@ -1794,7 +1836,11 @@ async fn minipad2_import(
     options: minipad2::Options,
     leave: Option<minipad2::Leave>,
 ) -> Result<minipad2::Imported, String> {
+    let _order = notes::io_order();
     maybe_backup(&app);
+    let _write = crate::syncer::WRITE_LOCK
+        .lock()
+        .map_err(|e| e.to_string())?;
     minipad2::import(
         Path::new(&path),
         &current_notes_dir(&app),

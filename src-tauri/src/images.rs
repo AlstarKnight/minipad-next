@@ -134,6 +134,7 @@ pub fn find_asset(book_dir: &Path, rel: &str) -> Option<(String, PathBuf)> {
 /// 页面内容里链到 assets 的文件:图片 ![](assets/…) 和附件 [📎 …](assets/…) 都算,去掉重复的,按出现的顺序
 pub fn referenced(content: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
+    let mut seen = HashSet::new();
     for (i, _) in content.match_indices("](") {
         let rest = &content[i + 2..];
         let link = match rest.strip_prefix('<') {
@@ -141,8 +142,11 @@ pub fn referenced(content: &str) -> Vec<String> {
             None => destination(rest, false),
         };
         let link = link.strip_prefix("./").unwrap_or(&link);
-        if link.starts_with("assets/") && !out.iter().any(|x| x == link) {
-            out.push(link.to_string());
+        if link.starts_with("assets/") {
+            let link = link.to_string();
+            if seen.insert(link.clone()) {
+                out.push(link);
+            }
         }
     }
     out

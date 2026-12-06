@@ -276,11 +276,16 @@ fn status_store() -> &'static Mutex<WebdavStatus> {
 }
 
 pub fn status() -> WebdavStatus {
-    status_store().lock().unwrap().clone()
+    status_store()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone()
 }
 
 pub fn update_status(state: &str, message: &str) {
-    let mut current = status_store().lock().unwrap();
+    let mut current = status_store()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     current.state = state.into();
     current.message = message.into();
     if state != "syncing" {

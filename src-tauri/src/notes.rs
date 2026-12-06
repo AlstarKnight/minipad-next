@@ -425,7 +425,7 @@ fn first_free(base: String, taken: impl Fn(&str) -> bool) -> String {
 pub fn unique_name(dir: &Path, base: &str, except: Option<&str>) -> Result<String, String> {
     // Windows 文件名不区分大小写,这里也按不区分处理
     let except = except.map(|e| e.to_lowercase());
-    let existing: Vec<String> = list_names(dir)?
+    let existing: HashSet<String> = list_names(dir)?
         .into_iter()
         .map(|n| n.to_lowercase())
         .collect();
@@ -690,6 +690,10 @@ where
     let names: Vec<String> = pages.iter().map(|(name, _)| name.clone()).collect();
     let mut stamps: HashMap<String, String> = pages.into_iter().collect();
     let names = order_names(&names, &meta.order);
+    // 这些集合在每个页面上都会用到；预先建立后，打开几千页的笔记本时不再
+    // 对 pinned、分组和分组页面反复线性扫描。
+    let pinned: HashSet<&str> = meta.pinned.iter().map(String::as_str).collect();
+    let group_ids: HashSet<&str> = meta.groups.iter().map(|group| group.id.as_str()).collect();
     let active = if names.contains(&meta.active) {
         meta.active.clone()
     } else {
@@ -718,11 +722,11 @@ where
                 // 读不出来、有损坏的页面不给指纹,下次照读
                 stamp: if unreadable { String::new() } else { stamp },
                 same,
-                pinned: meta.pinned.contains(&name),
+                pinned: pinned.contains(name.as_str()),
                 group: meta
                     .note_groups
                     .get(&name)
-                    .filter(|g| meta.groups.iter().any(|x| &x.id == *g))
+                    .filter(|g| group_ids.contains(g.as_str()))
                     .cloned()
                     .unwrap_or_default(),
                 mode: meta
@@ -734,10 +738,15 @@ where
             }
         })
         .collect();
+    let used_groups: HashSet<&str> = notes
+        .iter()
+        .filter(|note| !note.group.is_empty())
+        .map(|note| note.group.as_str())
+        .collect();
     let groups = meta
         .groups
         .iter()
-        .filter(|g| notes.iter().any(|n| n.group == g.id))
+        .filter(|group| used_groups.contains(group.id.as_str()))
         .cloned()
         .collect();
     Ok(Book {
@@ -860,24 +869,27 @@ pub fn save_book_meta(
     meta.order = order;
     meta.active = active;
     meta.modes = modes;
+    let order_set: HashSet<&str> = meta.order.iter().map(String::as_str).collect();
     if let Some(mut pinned) = pinned {
         let mut seen = std::collections::HashSet::new();
-        pinned.retain(|n| meta.order.contains(n) && seen.insert(n.clone()));
+        pinned.retain(|n| order_set.contains(n.as_str()) && seen.insert(n.clone()));
         meta.pinned = pinned;
     }
     if let Some(g) = groups {
         // 只记还有页面的分组,页面也只记在分组里的
+        let group_ids: HashSet<&str> = g.groups.iter().map(|group| group.id.as_str()).collect();
         let note_groups: HashMap<String, String> = g
             .note_groups
             .into_iter()
             .filter(|(n, id)| {
-                !id.is_empty() && meta.order.contains(n) && g.groups.iter().any(|x| &x.id == id)
+                !id.is_empty() && order_set.contains(n.as_str()) && group_ids.contains(id.as_str())
             })
             .collect();
+        let used_groups: HashSet<&str> = note_groups.values().map(String::as_str).collect();
         meta.groups = g
             .groups
             .into_iter()
-            .filter(|x| !x.id.is_empty() && note_groups.values().any(|id| id == &x.id))
+            .filter(|group| !group.id.is_empty() && used_groups.contains(group.id.as_str()))
             .collect();
         meta.note_groups = note_groups;
     }
@@ -900,15 +912,21 @@ impl SharedMeta {
     /// 磁盘上现在的样子,算法和 load_book 一样:只算存在的页面,分组得在分组列表里
     fn on_disk(dir: &Path, meta: &Meta) -> Result<Self, String> {
         let order = order_names(&list_names(dir)?, &meta.order);
+        let groups_by_id: HashMap<&str, &TabGroup> = meta
+            .groups
+            .iter()
+            .map(|group| (group.id.as_str(), group))
+            .collect();
         let group_of = |name: &String| {
             meta.note_groups
                 .get(name)
-                .filter(|id| meta.groups.iter().any(|g| &g.id == *id))
+                .filter(|id| groups_by_id.contains_key(id.as_str()))
                 .map_or("", String::as_str)
         };
+        let pinned_set: HashSet<&str> = meta.pinned.iter().map(String::as_str).collect();
         let pinned = order
             .iter()
-            .filter(|n| meta.pinned.contains(n))
+            .filter(|name| pinned_set.contains((*name).as_str()))
             .cloned()
             .collect();
         let note_groups = order
@@ -916,10 +934,15 @@ impl SharedMeta {
             .filter(|n| !group_of(n).is_empty())
             .map(|n| (n.clone(), group_of(n).to_string()))
             .collect();
+        let used_groups: HashSet<&str> = order
+            .iter()
+            .map(group_of)
+            .filter(|id| !id.is_empty())
+            .collect();
         let groups = meta
             .groups
             .iter()
-            .filter(|g| order.iter().any(|n| group_of(n) == g.id))
+            .filter(|group| used_groups.contains(group.id.as_str()))
             .cloned()
             .collect();
         Ok(Self {
