@@ -16,7 +16,7 @@ import { DEFAULT_SHARE_PAGE, SHARE_PAGE_NAME, shareLines, shareBlock, insertShar
 import { attachmentMarkdown, imageMarkdown } from "./attachments.js";
 import { fillVars, CURSOR } from "./vars.js";
 import { revealFolds } from "./foldblocks.js";
-import { setHeadingFold } from "./headingfold.js";
+import { setHeadingFold, setHeadingFoldStyle } from "./headingfold.js";
 import { setClickBelow } from "./fillbelow.js";
 
 const invoke = window.__TAURI__?.core?.invoke;
@@ -1839,10 +1839,11 @@ const SHARE_MAX_COUNT = [5, 20, 50];
 // 安卓那边收分享时要知道的设置(见 syncShareTarget)
 const SHARE_NATIVE = ["share_enabled", "share_images", "share_files", "share_image_quality", "share_heic", "share_max_mb", "share_max_count"];
 let look = loadLook();
-// 页面链接的两种颜色:第一个色块是默认的(跟随强调色 / 灰色),别的颜色来自共用的颜色库,和电脑版一样
-const pageLinkColors = [
+// 页面链接的两种颜色、标题折叠三角的颜色:第一个色块是默认的(跟随强调色 / 灰色 / 文字灰),别的颜色来自共用的颜色库,和电脑版一样
+const lookColors = [
   ["page_link_color", "look-page-link-color", "跟随强调色", "var(--accent)"],
   ["page_link_broken_color", "look-page-link-broken-color", "灰色", "var(--muted)"],
+  ["heading_fold_color", "look-heading-fold-color", "跟随文字灰", "var(--muted)"],
 ].map(([field, box, name, swatch]) => {
   const first = document.createElement("button");
   first.type = "button";
@@ -1890,6 +1891,7 @@ function loadLook() {
     long_page_lazy: saved.long_page_lazy !== false,
     // 标题折叠、点正文下面的空白处补空行(0.5.10,和电脑版设置里的同名字段一样)
     heading_fold: saved.heading_fold !== false,
+    heading_fold_color: tidyAccent(typeof saved.heading_fold_color === "string" ? saved.heading_fold_color : ""),
     click_below_fill: saved.click_below_fill !== false,
     // 格式栏右边「自定义」挑的按钮和顺序(和电脑版设置里的同名字段一样)
     format_bar_hidden: Array.isArray(saved.format_bar_hidden) ? saved.format_bar_hidden : [],
@@ -1990,6 +1992,12 @@ function applyLook() {
   setLazyLongPages(look.long_page_lazy);
   el("look-heading-fold").checked = look.heading_fold;
   setHeadingFold(look.heading_fold);
+  setHeadingFoldStyle({ color: look.heading_fold_color });
+  // 折叠关着时三角颜色用不上;用 inert,下面颜色库重画的色块也点不了
+  for (const row of settingsSheet.querySelectorAll(".hfold-option")) {
+    row.classList.toggle("off", !look.heading_fold);
+    row.inert = !look.heading_fold;
+  }
   el("look-click-below").checked = look.click_below_fill;
   setClickBelow(look.click_below_fill);
   for (const b of el("look-link-open").children) b.setAttribute("aria-pressed", String(b.dataset.linkOpen === look.link_open));
@@ -1997,7 +2005,7 @@ function applyLook() {
   el("look-page-links").checked = look.page_links;
   for (const b of el("look-page-link-suggest").children) b.setAttribute("aria-pressed", String(b.dataset.suggest === look.page_link_suggest));
   el("look-page-link-cn").checked = look.page_link_cn_brackets;
-  for (const c of pageLinkColors) c.show();
+  for (const c of lookColors) c.show();
   applyPageLinkSettings(look, { mobile: true, tapEdit: look.link_tap_edit });
   el("look-calc").checked = look.calc_key === "equals";
   el("look-backlinks").checked = look.backlinks;
@@ -2225,7 +2233,7 @@ function showSettings(open) {
   settingsSheet.hidden = !open;
   settingsBackdrop.hidden = !open;
   if (open) {
-    for (const c of pageLinkColors) c.reopen();
+    for (const c of lookColors) c.reopen();
     showShareOptions();
     if (!drawer.hidden) toggleDrawer(false);
     el("close-settings").focus();

@@ -379,7 +379,7 @@ html[data-find-pos="bottom"] #status { order: 2; }
 #main[data-ol-side="left"] #outline { left: 4px; }
 #main[data-outline="hover"][data-ol-side="right"] #editor .ProseMirror { padding-right: 30px; }
 /* 左边要同时放下目录短线和块手柄，手柄不能盖住正文开头 */
-#main[data-outline="hover"][data-ol-side="left"] #editor .ProseMirror { padding-left: 56px; }
+#main[data-outline="hover"][data-ol-side="left"] #editor .ProseMirror { padding-left: 84px; }
 .ol-strip {
   display: flex;
   flex-direction: column;
@@ -563,7 +563,8 @@ html[data-find-pos="bottom"] #status { order: 2; }
 #editor .milkdown { min-height: 100%; display: flex; flex-direction: column; }
 #editor .ProseMirror {
   flex: 1;
-  padding: 10px 14px 24px 38px;
+  /* 左边距放得下标题行的「H1 ⠿ ▾」(见下面 .block-handle 和 docs/design/heading-fold.md) */
+  padding: 10px 14px 24px 66px;
   outline: none;
   color: var(--text);
   font-family: var(--sans);
@@ -572,23 +573,39 @@ html[data-find-pos="bottom"] #status { order: 2; }
   white-space: pre-wrap;
   caret-color: var(--text);
 }
-/* 拖动手柄始终位于正文左侧，不参与 Markdown 文档内容。 */
+/* 拖动手柄始终位于正文左侧，不参与 Markdown 文档内容。平时不显示，指着块时淡入；
+   中性灰、没有底色，指着手柄才加深，拖动时才用强调色(0.5.10,见 docs/design/heading-fold.md) */
 .block-handle {
   position: absolute; z-index: 6; display: flex; align-items: center; justify-content: center;
-  width: 24px; height: 25px; padding: 0; border-radius: 5px;
-  color: var(--muted); background: var(--panel); cursor: grab;
-  font-size: 20px; line-height: 1; user-select: none;
+  width: 18px; height: 24px; padding: 0; border-radius: 5px;
+  color: var(--muted); background: none; cursor: grab; user-select: none;
+  transition: opacity 0.12s, visibility 0s, color 0.12s, background-color 0.12s;
 }
-.block-handle:hover, .block-handle:focus { color: var(--accent); background: var(--accent-soft); }
-.block-handle:active { cursor: grabbing; }
+.block-handle svg { width: 8px; height: 14px; fill: currentColor; stroke: none; }
+.block-handle:hover, .block-handle:focus-visible { color: var(--text); background: color-mix(in srgb, var(--text) 10%, transparent); }
+.block-handle:active { cursor: grabbing; background: color-mix(in srgb, var(--text) 16%, transparent); }
+.block-handle.dragging { color: var(--accent); background: var(--accent-soft); }
+/* 标题行手柄左边的级别标签(H1…H6):只是标识,不能点 */
+.block-level {
+  position: absolute; z-index: 6; width: 20px; height: 24px;
+  font: 11px/24px var(--mono); text-align: center; color: var(--faint, var(--muted));
+  pointer-events: none; user-select: none; transition: opacity 0.12s, visibility 0s;
+}
 .block-drop-line { position: absolute; z-index: 5; height: 2px; border-radius: 2px; background: var(--accent); pointer-events: none; }
-.block-handle[hidden], .block-drop-line[hidden] { display: none; }
-/* 关闭块管理时恢复原有的正文边距和原生右键行为。 */
-#main[data-blocks="off"] #editor .ProseMirror { padding-left: 14px; }
-#main[data-blocks="off"] .block-handle, #main[data-blocks="off"] .block-drop-line { display: none !important; }
-#main[data-blocks="off"][data-outline="hover"][data-ol-side="left"] #editor .ProseMirror { padding-left: 30px; }
+/* 手柄和级别标签消失时淡出,淡出的时候已经点不到了 */
+.block-handle[hidden], .block-level[hidden] { opacity: 0; visibility: hidden; pointer-events: none; transition: opacity 0.12s, visibility 0s 0.12s; }
+.block-drop-line[hidden] { display: none; }
+/* 关闭块管理时恢复原有的正文边距和原生右键行为;标题折叠开着时留出三角的地方 */
+#main[data-blocks="off"] #editor .ProseMirror { padding-left: 30px; }
+html[data-heading-fold="off"] #main[data-blocks="off"] #editor .ProseMirror { padding-left: 14px; }
+#main[data-blocks="off"] .block-handle, #main[data-blocks="off"] .block-level, #main[data-blocks="off"] .block-drop-line { display: none !important; }
+#main[data-blocks="off"][data-outline="hover"][data-ol-side="left"] #editor .ProseMirror { padding-left: 46px; }
+html[data-heading-fold="off"] #main[data-blocks="off"][data-outline="hover"][data-ol-side="left"] #editor .ProseMirror { padding-left: 30px; }
 @media (max-width: 520px) {
   #main[data-blocks="on"] #editor .ProseMirror { padding-left: 30px; }
+  /* 电脑的窄窗口:放得下手柄和三角,不显示级别标签。手机沿用上面的 30px */
+  html:not([data-mobile]) #main[data-blocks="on"] #editor .ProseMirror { padding-left: 46px; }
+  html:not([data-mobile]) #main[data-blocks="on"][data-outline="hover"][data-ol-side="left"] #editor .ProseMirror { padding-left: 64px; }
 }
 
 /* 表格行列操作多时菜单允许滚动，避免操作被窗口底部遮挡。 */
@@ -608,21 +625,33 @@ html[data-find-pos="bottom"] #status { order: 2; }
 #editor h2 { font-size: 1.25em; padding-bottom: 0.2em; border-bottom: 1px solid var(--code-border); }
 #editor h3 { font-size: 1.1em; }
 #editor h4, #editor h5, #editor h6 { font-size: 1em; }
-/* 标题折叠(0.5.10,见 js/headingfold.js):三角在标题左边的留白里,鼠标移到标题上才出现,
-   收起的标题一直显示;没有悬停的触屏上一直淡淡地显示。收起的内容 display: none */
+/* 标题折叠(0.5.10,见 js/headingfold.js 和 docs/design/heading-fold.md):三角在正文左边 -22 到 -2,对齐标题第一行的中线。
+   平时不显示;悬停标题行时显示,带一层淡底;收起的标题一直淡淡地显示 ▸。收起的内容 display: none */
 #editor .ProseMirror :is(h1, h2, h3, h4, h5, h6) { position: relative; }
 #editor .hfold-toggle {
-  position: absolute; left: -13px; top: 0; z-index: 7;
+  position: absolute; left: -22px; z-index: 7;
+  top: calc((1.35em - 24px) / 2); top: calc((1lh - 24px) / 2);
   display: flex; align-items: center; justify-content: center;
-  width: 12px; height: 1.35em; height: 1lh; padding: 0; border-radius: 3px;
-  color: var(--muted); opacity: 0; transition: opacity 0.12s;
+  width: 20px; height: 24px; padding: 0; border-radius: 5px;
+  color: var(--hfold-color, var(--muted)); opacity: 0;
+  transition: opacity 0.12s, color 0.12s, background-color 0.12s;
 }
-#editor .hfold-toggle svg { width: 10px; height: 10px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; transition: transform 0.15s; }
-#editor :is(h1, h2, h3, h4, h5, h6):hover > .hfold-toggle, #editor .hfold-toggle:focus-visible, #editor .hfold-closed > .hfold-toggle { opacity: 1; }
-#editor .hfold-toggle:hover { color: var(--accent); background: var(--accent-soft); }
+#editor .hfold-toggle svg { width: 10px; height: 10px; fill: currentColor; stroke: none; transition: transform 0.12s ease-out; }
 #editor .hfold-closed > .hfold-toggle svg { transform: rotate(-90deg); }
+#editor :where(.hfold-closed) > .hfold-toggle { opacity: 0.55; }
+/* 设置里选了「一直显示」:展开的标题平时也淡淡地显示三角 */
+:where(html[data-hfold-show="always"]) #editor .hfold-toggle { opacity: 0.45; }
+:where(html[data-hfold-show="always"]) #editor :where(.hfold-closed) > .hfold-toggle { opacity: 0.55; }
+/* 悬停标题行:指着标题,或者指着它左边的手柄(blocks.js 给这个标题的三角加 .row) */
+#editor :where(h1, h2, h3, h4, h5, h6):hover > .hfold-toggle, #editor .hfold-toggle.row, #editor .hfold-toggle:focus-visible {
+  opacity: 1; background: color-mix(in srgb, var(--text) 7%, transparent);
+}
+#editor .hfold-toggle:hover, #editor .hfold-toggle:focus-visible { color: var(--text); background: color-mix(in srgb, var(--text) 14%, transparent); }
+#editor .hfold-toggle:active { background: color-mix(in srgb, var(--text) 20%, transparent); }
+/* 三角的颜色是渐变时用 SVG 渐变填充(见 headingfold.js 的 setHeadingFoldStyle);指着、按下时照样是文字色 */
+html[data-hfold-grad] #editor .hfold-toggle:not(:hover, :active, :focus-visible) path { fill: url(#hfold-grad); }
 #editor .hfold-hidden { display: none !important; }
-@media (hover: none) { #editor .hfold-toggle { opacity: 0.5; } }
+@media (hover: none) { #editor .hfold-toggle { opacity: 0.45; } }
 #editor p { margin: 0.3em 0 0.5em; }
 #editor ul, #editor ol { margin: 0.3em 0 0.6em; padding-left: 1.6em; }
 #editor li > p { margin: 0.1em 0; }
@@ -947,6 +976,7 @@ button.key-keys:hover { border-color: var(--accent); }
 #set-keys-preview { margin: 6px 0; padding: 8px 10px; border: 1px solid var(--code-border); border-radius: 8px; font-size: 12.5px; }
 #set-keys-changes { margin: 6px 0; padding-left: 18px; max-height: 160px; overflow: auto; }
 .fs-option.off { opacity: 0.5; }
+.hfold-option.off { opacity: 0.5; }
 .form .link { color: var(--accent); padding: 0; font-size: 12.5px; }
 .form .error { color: var(--danger); font-size: 12.5px; margin: 8px 0 0; }
 .form .inline { display: flex; gap: 6px; }

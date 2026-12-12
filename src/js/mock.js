@@ -63,6 +63,9 @@ const DEFAULT_SETTINGS = {
   code_exit_mode: "blank3",
   fold_save_state: true,
   heading_fold: true,
+  heading_fold_show: "hover",
+  heading_fold_color: "",
+  heading_level: true,
   click_below_fill: true,
   long_page_lazy: true,
   format_bar: true,
@@ -602,6 +605,8 @@ export function mockApi() {
         find_bar_pos: pickOne(settings.find_bar_pos, ["top", "bottom"]),
         block_context_menu: pickOne(settings.block_context_menu, ["system", "block"]),
         code_exit_mode: pickOne(settings.code_exit_mode, ["blank3", "blank2", "ctrl"]),
+        heading_fold_show: pickOne(settings.heading_fold_show, ["hover", "always"]),
+        heading_fold_color: tidyAccent(settings.heading_fold_color),
         conflict_mode: pickOne(settings.conflict_mode, ["copy", "overwrite"]),
         settings_nav: pickOne(settings.settings_nav, ["left", "top"]),
         color_presets: [...new Set(

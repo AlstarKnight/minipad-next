@@ -4,6 +4,7 @@
 // (localStorage,按页面和标题的级别、文字记),下次打开这一页还是收起的。
 // 光标进了收起的内容(回车、撤销、查找、目录跳转……)就自动展开那一节。
 import { $prose, Plugin, PluginKey, Decoration, DecorationSet, NodeSelection, TextSelection } from "../vendor/milkdown.js";
+import { parseAccent } from "./accent.js";
 
 const key = new PluginKey("minipad-heading-fold");
 const STORE = "minipad.heading-folds";
@@ -15,11 +16,43 @@ let activeView = null;
 let pending = null;
 let saveTimer = 0;
 
-// 设置里的开关。关掉时三角和收起都不显示,记下的折叠状态不删,再打开时还在
+// 设置里的开关。关掉时三角和收起都不显示,记下的折叠状态不删,再打开时还在。
+// 关掉块管理时正文左边留出三角的地方,折叠也关了就不留(见 style.css 的 data-heading-fold)
 export function setHeadingFold(on) {
+  document.documentElement.dataset.headingFold = on ? "on" : "off";
   if (enabled === on) return;
   enabled = on;
   activeView?.dispatch(activeView.state.tr.setMeta(key, {}));
+}
+
+// 三角的样子(设置):show 是悬停时显示("hover")还是一直淡淡地显示("always",只管电脑,手机上一直显示);
+// color 来自共用的颜色选择器,空的是文字灰。渐变用一个 SVG 渐变填充(见 style.css 的 #hfold-grad)
+export function setHeadingFoldStyle({ show = "hover", color = "" } = {}) {
+  const root = document.documentElement;
+  root.dataset.hfoldShow = show === "always" ? "always" : "hover";
+  const c = parseAccent(color);
+  if (c) root.style.setProperty("--hfold-color", c.from);
+  else root.style.removeProperty("--hfold-color");
+  let defs = document.getElementById("hfold-defs");
+  if (!c?.to) {
+    defs?.remove();
+    delete root.dataset.hfoldGrad;
+    return;
+  }
+  if (!defs) {
+    defs = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    defs.id = "hfold-defs";
+    defs.setAttribute("aria-hidden", "true");
+    defs.style.cssText = "position:absolute;width:0;height:0;overflow:hidden";
+    document.body.append(defs);
+  }
+  // 和 CSS 的渐变一样按角度走,坐标是三角自己的外框(0 到 1)
+  const r = (c.deg * Math.PI) / 180;
+  const [dx, dy] = [Math.sin(r) / 2, -Math.cos(r) / 2].map((v) => +v.toFixed(3));
+  const at = (i) => c.positions?.[i] ?? (i / (c.stops.length - 1)) * 100;
+  defs.innerHTML = `<linearGradient id="hfold-grad" x1="${0.5 - dx}" y1="${0.5 - dy}" x2="${0.5 + dx}" y2="${0.5 + dy}">` +
+    c.stops.map((stop, i) => `<stop offset="${at(i)}%" stop-color="${stop}"/>`).join("") + "</linearGradient>";
+  root.dataset.hfoldGrad = "";
 }
 
 // 标题下面的内容:同一层里后面的块,直到下一个同级或更高级的标题。返回 [开始, 结束);没有内容时是 null
@@ -38,7 +71,8 @@ function section(doc, pos) {
   return to > from ? [from, to] : null;
 }
 
-const ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>';
+// ▾;收起时 CSS 把它转成 ▸
+const ICON = '<svg viewBox="0 0 10 10" aria-hidden="true"><path d="M1.8 3.4h6.4L5 7.1z"/></svg>';
 
 function toggleButton(shut) {
   const b = document.createElement("button");

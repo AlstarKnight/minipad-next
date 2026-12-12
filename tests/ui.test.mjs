@@ -1616,7 +1616,8 @@ describe("block editor review regressions", () => {
     await p.locator("#editor .ProseMirror > p").hover();
     assert.ok(await p.locator(".block-handle").isHidden(), "no block handle when disabled");
     const padding = await p.locator("#editor .ProseMirror").evaluate((el) => getComputedStyle(el).paddingLeft);
-    assert.equal(padding, "14px", "original editor margin restored");
+    // 0.5.10:标题折叠开着(默认),左边只留出折叠三角的地方;两个都关才是原来的 14px(见 0.5.10 的测试)
+    assert.equal(padding, "30px", "room for the heading-fold triangle only");
     await p.locator("#editor .ProseMirror > p").click();
     await p.keyboard.press("Control+End");
     await p.keyboard.type("继续");
@@ -8555,6 +8556,126 @@ describe("0.5.10 editor", () => {
     const marks = await p.locator("#outline .ol-strip").boundingBox();
     const at = await p.locator(".block-handle").boundingBox();
     assert.ok(marks.x + marks.width <= at.x + 1, "the handle leaves the outline marks alone");
+  });
+
+  // 标题控件的样子(docs/design/heading-fold.md,方案 B):以正文左边缘为 0 量位置,[左, 右];看不见的是 null
+  const controls = (p, selector) => p.evaluate((selector) => {
+    const block = document.querySelector(selector);
+    const x0 = block.getBoundingClientRect().left;
+    const span = (e) => {
+      if (!e || e.hidden) return null;
+      const r = e.getBoundingClientRect();
+      return [Math.round(r.left - x0), Math.round(r.right - x0)];
+    };
+    const level = document.querySelector(".block-level");
+    return { level: span(level), text: level.hidden ? "" : level.textContent, handle: span(document.querySelector(".block-handle")), tri: span(block.querySelector(":scope > .hfold-toggle")) };
+  }, selector);
+  const gutter = (p) => p.locator("#editor .ProseMirror").evaluate((e) => getComputedStyle(e).paddingLeft);
+  const opacity = (locator) => locator.evaluate((e) => getComputedStyle(e).opacity);
+
+  ui("heading controls: a 66px gutter with 「H1 ⠿ ▾」 on hover, nothing at rest, a faint ▸ on a folded heading; narrow windows drop the level", {
+    seed: seed({ "": { 页: "# 总览\n\n开头的一段\n\n## 甲\n\n甲的内容" } }),
+  }, async (h) => {
+    const { p } = h;
+    const top = p.locator("#editor h1");
+    const tri = top.locator(".hfold-toggle");
+    // 测试的窗口 440 宽(≤ 520):46px,标题行只有手柄和三角
+    assert.equal(await gutter(p), "46px");
+    await top.hover();
+    await until(() => controls(p, "#editor h1"), { level: null, text: "", handle: [-42, -24], tri: [-22, -2] }, "narrow: handle and triangle");
+    await p.setViewportSize({ width: 820, height: 600 });
+    assert.equal(await gutter(p), "66px");
+    await p.mouse.move(400, 590);
+    await top.hover();
+    await until(() => controls(p, "#editor h1"), { level: [-64, -44], text: "H1", handle: [-42, -24], tri: [-22, -2] }, "「H1 ⠿ ▾」 left of the heading");
+    // 竖直方向对齐标题第一行的中线
+    const [box, handle, lineHeight] = [await top.boundingBox(), await p.locator(".block-handle").boundingBox(), await top.evaluate((e) => parseFloat(getComputedStyle(e).lineHeight))];
+    assert.ok(Math.abs(handle.y - (box.y + (lineHeight - 24) / 2)) < 1, `centered on the first line: ${handle.y} / ${box.y} / ${lineHeight}`);
+    await until(() => opacity(tri), "1", "the triangle shows while the heading is hovered");
+    // 普通段落:只有手柄,在 -22 到 -4
+    await p.locator("#editor p", { hasText: "开头" }).hover();
+    await until(() => controls(p, "#editor p"), { level: null, text: "", handle: [-22, -4], tri: null }, "a paragraph only gets the handle");
+    // 二级标题:H2
+    await p.locator("#editor h2").hover();
+    await until(() => controls(p, "#editor h2").then((c) => c.text), "H2", "the level follows the heading");
+    // 平时什么都不显示;收起的标题淡淡地显示 ▸
+    await p.mouse.move(400, 590);
+    await until(() => opacity(tri), "0", "nothing at rest");
+    assert.equal(await p.locator(".block-handle").getAttribute("hidden"), "");
+    await top.hover();
+    await tri.click();
+    assert.equal(await tri.getAttribute("title"), "展开");
+    await p.mouse.move(400, 590);
+    await until(() => opacity(tri), "0.55", "a folded heading keeps a faint triangle");
+    // 指着手柄时标题的三角也在(从标题移到手柄上不会消失)
+    await top.hover();
+    await p.locator(".block-handle").hover();
+    await until(() => opacity(tri), "1", "the triangle stays while pointing at the handle");
+  });
+
+  ui("heading fold settings: always show the triangle faintly, its color from the shared picker, the level label on or off; blocks off leaves room for the triangle", {
+    seed: { ...seed({ "": { 页: "# 总览\n\n开头\n\n## 甲\n\n甲的内容" } }),
+      settings: { ...SETTINGS, heading_fold_show: "always", heading_fold_color: "#16a34a", heading_level: false } },
+  }, async (h) => {
+    const { p } = h;
+    await p.setViewportSize({ width: 820, height: 600 });
+    const tri = p.locator("#editor h1 .hfold-toggle");
+    await until(() => opacity(tri), "0.45", "always: faint at rest");
+    assert.equal(await tri.evaluate((e) => getComputedStyle(e).color), "rgb(22, 163, 74)", "the chosen color");
+    await p.locator("#editor h1").hover();
+    await until(() => controls(p, "#editor h1"), { level: null, text: "", handle: [-42, -24], tri: [-22, -2] }, "no level label, the handle stays put");
+    // 设置:关掉折叠时三角的两项变灰,「显示标题级别」不跟着
+    await p.click("#btn-settings");
+    await settingsPage(p, "edit");
+    assert.equal(await p.inputValue("#set-heading-fold-show"), "always");
+    assert.equal(await p.isChecked("#set-heading-level"), false);
+    await p.uncheck("#set-heading-fold");
+    const greyed = () => p.$$eval(".hfold-option", (rows) => rows.map((e) => e.classList.contains("off") && e.inert));
+    assert.deepEqual(await greyed(), [true, true], "the triangle's two options are greyed and can't be used");
+    assert.equal(await p.locator("#set-heading-level").evaluate((e) => !e.closest("[inert]") && !e.disabled), true, "the level label doesn't depend on folding");
+    await p.check("#set-heading-fold");
+    assert.deepEqual(await greyed(), [false, false]);
+    // 换成悬停时显示、跟随文字灰、显示级别
+    await p.selectOption("#set-heading-fold-show", "hover");
+    await p.click('#set-heading-fold-color button[data-color=""]');
+    await p.check("#set-heading-level");
+    await p.click("#set-save");
+    await p.mouse.move(400, 590);
+    await until(() => opacity(tri), "0", "hover: nothing at rest");
+    const muted = await p.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--muted").trim());
+    assert.equal(await tri.evaluate((e) => getComputedStyle(e).color), await p.evaluate((c) => {
+      const probe = document.createElement("i");
+      probe.style.color = c;
+      document.body.append(probe);
+      const rgb = getComputedStyle(probe).color;
+      probe.remove();
+      return rgb;
+    }, muted), "back to the muted gray");
+    await p.locator("#editor h1").hover();
+    await until(() => controls(p, "#editor h1").then((c) => c.text), "H1", "the level label is back");
+    const saved = (await h.stored()).settings;
+    assert.deepEqual([saved.heading_fold_show, saved.heading_fold_color, saved.heading_level], ["hover", "", true]);
+    // 渐变色:三角用 SVG 渐变填充
+    await p.click("#btn-settings");
+    await settingsPage(p, "edit");
+    await showKind(p, "#set-heading-fold-color + .shared-colors", "gradient");
+    await p.locator("#set-heading-fold-color + .shared-colors .uc-preset:visible").first().click();
+    await p.click("#set-save");
+    await until(() => p.evaluate(() => document.querySelectorAll("#hfold-grad stop").length >= 2), true, "an SVG gradient for the triangle");
+    assert.match((await h.stored()).settings.heading_fold_color, /^linear-gradient\(/);
+    await p.mouse.move(400, 590);
+    assert.equal(await tri.locator("path").evaluate((e) => getComputedStyle(e).fill), 'url("#hfold-grad")');
+    // 关掉块管理:左边只留三角的地方;折叠也关掉才是 14px
+    await p.click("#btn-settings");
+    await settingsPage(p, "edit");
+    await p.uncheck("#set-block-enabled");
+    await p.click("#set-save");
+    await until(() => gutter(p), "30px", "blocks off, fold on");
+    await p.click("#btn-settings");
+    await settingsPage(p, "edit");
+    await p.uncheck("#set-heading-fold");
+    await p.click("#set-save");
+    await until(() => gutter(p), "14px", "blocks and fold off");
   });
 
   // 默认的设置(点下面补空行是打开的)

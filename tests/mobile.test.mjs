@@ -3148,6 +3148,46 @@ test("0.5.10: headings fold on the phone to the next heading of the same level; 
   } finally { await context.close(); }
 });
 
+test("0.5.10: the phone's fold triangle sits faintly in the page margin with a 32px tap area; its color comes from the settings", async () => {
+  const { context, page, errors } = await open({ look: CLEAN });
+  try {
+    await page.evaluate((md) => { window.__mobileTest.disk[0].notes[1].content = md; }, HEADINGS);
+    await openPage(page, "二");
+    const toggle = page.locator("#editor h2 .hfold-toggle").first();
+    await toggle.waitFor();
+    // 以标题文字左边缘为 0:盒子 -19 到 -1,点的地方 32×32,右边不超过文字
+    const geo = await page.evaluate(() => {
+      const h = document.querySelector("#editor h2");
+      const t = h.querySelector(".hfold-toggle");
+      const x0 = h.getBoundingClientRect().left;
+      const b = t.getBoundingClientRect();
+      const tap = getComputedStyle(t, "::before");
+      return { box: [Math.round(b.left - x0), Math.round(b.right - x0), Math.round(b.height)], tap: [tap.width, tap.height],
+        tapRight: Math.round(b.right - x0 - parseFloat(tap.right)), pad: getComputedStyle(document.querySelector("#editor .ProseMirror")).paddingLeft };
+    });
+    assert.deepEqual(geo, { box: [-19, -1, 28], tap: ["32px", "32px"], tapRight: 0, pad: "30px" }, "the page margin stays as it was");
+    assert.equal(await toggle.evaluate((e) => getComputedStyle(e).opacity), "0.45");
+    assert.equal(await page.locator(".block-level").isVisible(), false, "no level label on the phone");
+    await toggle.click();
+    await page.waitForFunction(() => getComputedStyle(document.querySelector("#editor h2 .hfold-toggle")).opacity === "0.7");
+    // 设置:三角颜色(第一个色块是跟随文字灰),关掉折叠时变灰
+    await page.click("#open-drawer");
+    await page.click("#drawer-open-settings");
+    assert.equal(await page.locator("#look-heading-fold-color button").first().getAttribute("aria-checked"), "true");
+    await page.locator(".hfold-option .shared-colors .uc-preset:visible").first().click();
+    const color = await page.evaluate(() => JSON.parse(localStorage.getItem("minipad-mobile-look")).heading_fold_color);
+    assert.match(color, /^#[0-9a-f]{6}$/);
+    assert.equal(await page.evaluate(() => document.documentElement.style.getPropertyValue("--hfold-color")), color);
+    await page.locator("#look-heading-fold").uncheck();
+    assert.equal(await page.locator(".hfold-option").evaluate((e) => e.classList.contains("off") && e.inert), true, "greyed and can't be used");
+    await page.locator("#look-heading-fold").check();
+    await page.locator("#look-heading-fold-color button").first().click();
+    assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem("minipad-mobile-look")).heading_fold_color), "");
+    assert.equal(await page.evaluate(() => document.documentElement.style.getPropertyValue("--hfold-color")), "");
+    assert.deepEqual(errors, []);
+  } finally { await context.close(); }
+});
+
 test("0.5.10: tapping below the text while editing adds blank lines down to the tap and puts the caret there; reading does nothing", async () => {
   const { context, page, errors } = await open();
   try {

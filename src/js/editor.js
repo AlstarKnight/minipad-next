@@ -36,7 +36,7 @@ import { $ } from "./dom.js";
 import { codeBlockWithTitle, codeBlockView, codeHighlight, setCodeFoldPersistence, setLangMenu, setTitleColorButton } from "./codeblock.js";
 import { blockManager, applyBlockSettings } from "./blocks.js";
 import { foldBlocks, revealFolds, safeDocumentEnd, setFoldPersistence } from "./foldblocks.js";
-import { headingFold, setHeadingFold, showHeadingFolds } from "./headingfold.js";
+import { headingFold, setHeadingFold, setHeadingFoldStyle, showHeadingFolds } from "./headingfold.js";
 import { fillBelow, setClickBelow } from "./fillbelow.js";
 import { formatBar, selectionBar, setFormatBarItems, setSelectionBar } from "./formatbar.js";
 import { colorSpans, colorHandlers, textColor, textBg } from "./colors.js";
@@ -829,6 +829,7 @@ export function applyEditorSettings(s) {
   setFoldPersistence(s.fold_save_state !== false);
   setCodeFoldPersistence(s.fold_save_state !== false);
   setHeadingFold(s.heading_fold !== false);
+  setHeadingFoldStyle({ show: s.heading_fold_show, color: s.heading_fold_color });
   setClickBelow(s.click_below_fill !== false);
   setLangMenu(s.code_lang_menu !== false);
   setTitleColorButton(s.code_title_color !== false);
