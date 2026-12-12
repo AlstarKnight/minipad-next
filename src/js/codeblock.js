@@ -371,6 +371,8 @@ function layoutAllLines(blocks) {
   blocks.forEach((block, i) => { if (marks[i] != null) block.gutter.innerHTML = marks[i]; });
 }
 const blockOfCode = new WeakMap();
+// 量标题、语言文字宽度用的画布(见 fit)
+const measure = document.createElement("canvas").getContext("2d");
 const lineResize = new ResizeObserver((entries) => layoutAllLines(entries.map((e) => blockOfCode.get(e.target)).filter(Boolean)));
 const linesDue = new Set();
 let linesFrame = 0;
@@ -491,6 +493,7 @@ class CodeBlockView {
         e.preventDefault();
         e.stopPropagation();
         input.value = this.node.attrs[attr];
+        this.fit(input);
         this.focusCode();
       }
     });
@@ -534,6 +537,7 @@ class CodeBlockView {
     if (attr === "language") value = value.split(" ")[0] || "";
     if (value === this.node.attrs[attr]) {
       input.value = value;
+      this.fit(input);
       return;
     }
     const pos = this.getPos();
@@ -550,10 +554,23 @@ class CodeBlockView {
     this.view.focus();
   }
 
-  // 输入框跟着内容变宽,空的时候和占位文字一样宽
+  // 输入框跟着内容变宽,空的时候和占位文字一样宽。按输入框自己的字体量出文字有多宽:
+  // 按字数估(一个字母算一个数字 0 宽)时,粗体的 M、W 比 0 宽,Magnet 这样的标题会被截成 Mag…
+  // 刚建好、还没放进页面时量不出字体,先按字数估,下一帧再量
   fit(input) {
     const text = input.value || input.placeholder;
-    input.style.width = `calc(${[...text].reduce((w, c) => w + (c.charCodeAt(0) > 0xff ? 2 : 1), 0)}ch + 10px)`;
+    if (!input.isConnected) {
+      input.style.width = `calc(${[...text].reduce((w, c) => w + (c.charCodeAt(0) > 0xff ? 2 : 1), 0)}ch + 10px)`;
+      requestAnimationFrame(() => { if (input.isConnected) this.fit(input); });
+      return;
+    }
+    const style = getComputedStyle(input);
+    measure.font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+    // 文字宽度换成 em,字号变了也对;内边距和边框是 px,再多 1px 放光标
+    const extra = ["paddingLeft", "paddingRight", "borderLeftWidth", "borderRightWidth"]
+      .reduce((sum, side) => sum + (parseFloat(style[side]) || 0), 1);
+    const em = measure.measureText(text).width / (parseFloat(style.fontSize) || 12);
+    input.style.width = `calc(${em.toFixed(3)}em + ${extra}px)`;
   }
 
   setTheme(theme) {

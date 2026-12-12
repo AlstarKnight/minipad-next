@@ -256,18 +256,23 @@ class BlockHandles {
   // 编辑区自身的留白（左边栏、右侧空白、块间空隙）按高度找这一行最里层的元素，
   // 和指着这一行文字时得到同一个块；空隙归近的一边，最后一块下面不算。
   rowTarget(y) {
-    // 顶层块从上到下排列，二分查找，长文档里也不卡
+    // 顶层块从上到下排列，二分查找，长文档里也不卡。收起的标题下面的块看不见(高度为 0)，
+    // 按前面最近一个看得见的块算，二分查找照样成立
     const blocks = this.view.dom.children;
+    const shown = (i) => {
+      while (i > 0 && !blocks[i].getClientRects().length) i--;
+      return blocks[i];
+    };
     let lo = 0, hi = blocks.length;
     while (lo < hi) {
       const mid = (lo + hi) >> 1;
-      if (blocks[mid].getBoundingClientRect().bottom <= y) lo = mid + 1;
+      if (shown(mid).getBoundingClientRect().bottom <= y) lo = mid + 1;
       else hi = mid;
     }
     if (lo === blocks.length) return null;
-    let el = blocks[lo];
+    let el = shown(lo);
     const top = el.getBoundingClientRect().top;
-    if (lo > 0 && y < top && y - blocks[lo - 1].getBoundingClientRect().bottom < top - y) el = blocks[lo - 1];
+    if (lo > 0 && y < top && y - shown(lo - 1).getBoundingClientRect().bottom < top - y) el = shown(lo - 1);
     // 再往里找到这一行最里层的元素；折叠起来的内容高度为 0，不算
     while (el.firstElementChild) {
       let near = null, best = Infinity;
@@ -300,7 +305,17 @@ class BlockHandles {
     if (rect.bottom <= host.top || rect.top >= host.bottom) { this.handle.hidden = true; return; }
     this.handle.style.top = Math.max(0, rect.top - host.top + 2) + "px";
     // 列表项的勾选框位于左侧约 20px；拖动柄再向左挪，避免挡住任务方框。
-    this.handle.style.left = Math.max(2, rect.left - host.left - (this.activeLoc.node.type.name === "list_item" ? 54 : 27)) + "px";
+    let left = rect.left - host.left - (this.activeLoc.node.type.name === "list_item" ? 54 : 27);
+    let floor = 2;
+    // 标题左边有折叠三角时(见 headingfold.js)再让出三角的宽度,排成「⠿ ▾ 标题」;左边有目录短线时不盖住短线
+    const fold = el.querySelector(":scope > .hfold-toggle");
+    if (fold) {
+      left += fold.offsetLeft;
+      const strip = this.host.dataset.outline === "hover" && this.host.dataset.olSide === "left" &&
+        document.querySelector("#outline:not([hidden]) .ol-strip");
+      if (strip) floor = Math.max(floor, strip.getBoundingClientRect().right - host.left);
+    }
+    this.handle.style.left = Math.max(floor, left) + "px";
     this.handle.hidden = false;
   }
 

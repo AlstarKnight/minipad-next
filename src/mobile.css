@@ -129,6 +129,8 @@ html[data-mobile] #editor .cb-head { max-width: 100%; }
 html[data-mobile] #editor .cb-title, html[data-mobile] #editor .cb-lang { min-width: 45px; min-height: 34px; font-size: 12px; }
 html[data-mobile] #editor .cb-head button { min-width: 34px; min-height: 34px; }
 html[data-mobile] #editor .fold-heading button { min-height: 38px; }
+/* 标题折叠的三角放在页面左边的留白里,宽一些好点 */
+html[data-mobile] #editor .hfold-toggle { left: -18px; width: 18px; }
 html[data-mobile] #source {
   display: block; width: 100%; min-height: 100%; padding: 12px 0 60px; margin: 0;
   border: 0; outline: none; border-radius: 0; resize: none;
@@ -264,6 +266,7 @@ html[data-mobile] #toolbar svg { width: 19px; height: 19px; }
 @media (max-width: 360px) {
   html[data-mobile] .app-header { padding-left: 10px; padding-right: 10px; gap: 7px; }
   html[data-mobile] #page { padding-left: 15px; padding-right: 15px; }
+  html[data-mobile] #editor .hfold-toggle { left: -15px; width: 15px; }
   html[data-mobile] .mode-button { min-width: 60px; padding-left: 8px; padding-right: 8px; }
   html[data-mobile] .dock-heading { margin-bottom: 2px; }
 }

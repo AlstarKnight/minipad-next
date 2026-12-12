@@ -608,6 +608,21 @@ html[data-find-pos="bottom"] #status { order: 2; }
 #editor h2 { font-size: 1.25em; padding-bottom: 0.2em; border-bottom: 1px solid var(--code-border); }
 #editor h3 { font-size: 1.1em; }
 #editor h4, #editor h5, #editor h6 { font-size: 1em; }
+/* 标题折叠(0.5.10,见 js/headingfold.js):三角在标题左边的留白里,鼠标移到标题上才出现,
+   收起的标题一直显示;没有悬停的触屏上一直淡淡地显示。收起的内容 display: none */
+#editor .ProseMirror :is(h1, h2, h3, h4, h5, h6) { position: relative; }
+#editor .hfold-toggle {
+  position: absolute; left: -13px; top: 0; z-index: 7;
+  display: flex; align-items: center; justify-content: center;
+  width: 12px; height: 1.35em; height: 1lh; padding: 0; border-radius: 3px;
+  color: var(--muted); opacity: 0; transition: opacity 0.12s;
+}
+#editor .hfold-toggle svg { width: 10px; height: 10px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; transition: transform 0.15s; }
+#editor :is(h1, h2, h3, h4, h5, h6):hover > .hfold-toggle, #editor .hfold-toggle:focus-visible, #editor .hfold-closed > .hfold-toggle { opacity: 1; }
+#editor .hfold-toggle:hover { color: var(--accent); background: var(--accent-soft); }
+#editor .hfold-closed > .hfold-toggle svg { transform: rotate(-90deg); }
+#editor .hfold-hidden { display: none !important; }
+@media (hover: none) { #editor .hfold-toggle { opacity: 0.5; } }
 #editor p { margin: 0.3em 0 0.5em; }
 #editor ul, #editor ol { margin: 0.3em 0 0.6em; padding-left: 1.6em; }
 #editor li > p { margin: 0.1em 0; }
@@ -718,7 +733,9 @@ html[data-find-pos="bottom"] #status { order: 2; }
 .cb-head input:hover { border-color: var(--code-border); }
 .cb-head input:focus { border-color: var(--accent); background: var(--bg); }
 .cb-head input::placeholder { color: var(--muted); opacity: 0.8; }
-.cb-title { max-width: 60%; font-weight: 600; text-overflow: ellipsis; }
+/* 标题按文字的宽度显示;这一行真放不下时才缩短标题(末尾显示省略号),按钮、行数和语言不缩 */
+.cb-title { flex: 0 1 auto; font-weight: 600; text-overflow: ellipsis; }
+.cb-head > :not(.cb-title) { flex-shrink: 0; }
 /* 没有标题时"添加标题"只在鼠标移到卡片上时出现 */
 .codeblock.no-title .cb-title:not(:focus)::placeholder { opacity: 0; }
 .codeblock.no-title:hover .cb-title::placeholder { opacity: 0.8; }

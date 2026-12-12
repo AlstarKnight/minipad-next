@@ -36,6 +36,8 @@ import { $ } from "./dom.js";
 import { codeBlockWithTitle, codeBlockView, codeHighlight, setCodeFoldPersistence, setLangMenu, setTitleColorButton } from "./codeblock.js";
 import { blockManager, applyBlockSettings } from "./blocks.js";
 import { foldBlocks, revealFolds, safeDocumentEnd, setFoldPersistence } from "./foldblocks.js";
+import { headingFold, setHeadingFold, showHeadingFolds } from "./headingfold.js";
+import { fillBelow, setClickBelow } from "./fillbelow.js";
 import { formatBar, selectionBar, setFormatBarItems, setSelectionBar } from "./formatbar.js";
 import { colorSpans, colorHandlers, textColor, textBg } from "./colors.js";
 import { findPlugin, reapplyFind } from "./find.js";
@@ -54,6 +56,8 @@ let ctx = null;
 let shown = null;
 // 用户改了内容时调用,参数是被改的页面
 let onChange = () => {};
+// 页面记折叠状态用的名字(笔记本和页面名),见 headingfold.js;没有时是 null
+let pageKey = () => null;
 // 别处来的修改(换页、文件在别处被改过):不算用户的修改,不触发保存
 const EXTERNAL = "minipad-external";
 
@@ -546,6 +550,7 @@ export async function createEditor(opts) {
   onLocalPathMenu = opts.localPathMenu || (() => {});
   onLinkMenu = opts.linkMenu || (() => false);
   emptyBold = opts.emptyBold;
+  pageKey = opts.pageKey || (() => null);
   const mobile = opts.mobile === true;
   editorMobile = mobile;
   editor = await Editor.make()
@@ -573,8 +578,8 @@ export async function createEditor(opts) {
     // Mobile shares the exact desktop Markdown schema and document commands.
     // Only mouse/window-specific plugins are replaced or left off on Android.
     .use(mobile
-      ? [lineBreak, codeBlockWithTitle, codeBlockView, codeHighlight, readOnly, changes, placeholder, afterRule, selectionBar, formatBar, foldBlocks, blockManager, opts.mobileImagePlugin]
-      : [lineBreak, codeBlockWithTitle, codeBlockView, codeHighlight, readOnly, changes, placeholder, afterRule, findPlugin, outlinePlugin, selectionBar, formatBar, foldBlocks, blockManager, imagePlugin])
+      ? [lineBreak, codeBlockWithTitle, codeBlockView, codeHighlight, readOnly, changes, placeholder, afterRule, selectionBar, formatBar, foldBlocks, headingFold, fillBelow, blockManager, opts.mobileImagePlugin]
+      : [lineBreak, codeBlockWithTitle, codeBlockView, codeHighlight, readOnly, changes, placeholder, afterRule, findPlugin, outlinePlugin, selectionBar, formatBar, foldBlocks, headingFold, fillBelow, blockManager, imagePlugin])
     .create();
   editor.action((c) => {
     ctx = c;
@@ -687,6 +692,7 @@ export function showInEditor(n) {
   if (n.unreadable) n.state = null;
   let st = n.unreadable ? null : n.state;
   let scroll = n.scroll || 0;
+  const fresh = !st;
   if (!st) {
     st = freshState(n.content);
     n.stateMd = n.content;
@@ -700,6 +706,8 @@ export function showInEditor(n) {
   n.emailLinkVersion = emailLinkVersion;
   view.updateState(st);
   shown = n;
+  // 收起的标题:新读进来的页面按这台设备上记下的恢复
+  showHeadingFolds(view, pageKey(n), fresh);
   markLongPage();
   view.setProps({ editable: () => !shown?.unreadable && !shown?.mini });
   // 查找栏开着时,换过来的页面也按同样的条件高亮
@@ -820,6 +828,8 @@ export function applyEditorSettings(s) {
   codeExitMode = ["blank2", "blank3", "ctrl"].includes(s.code_exit_mode) ? s.code_exit_mode : "blank3";
   setFoldPersistence(s.fold_save_state !== false);
   setCodeFoldPersistence(s.fold_save_state !== false);
+  setHeadingFold(s.heading_fold !== false);
+  setClickBelow(s.click_below_fill !== false);
   setLangMenu(s.code_lang_menu !== false);
   setTitleColorButton(s.code_title_color !== false);
   applyBlockSettings(s);

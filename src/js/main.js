@@ -39,6 +39,11 @@ async function init() {
   setTaskCommand(toggleTask);
   await createEditor({
     // 编辑区里没选中文字时按 Ctrl+B:设成 Ctrl+B 的命令(默认是笔记本列表);没有就照常(接着打的字是粗体)
+    // 收起的标题记在哪个名字下(见 headingfold.js):笔记本和页面名
+    pageKey: (n) => {
+      const book = state.books.find((b) => b.notes.includes(n));
+      return book ? JSON.stringify([book.name, n.name]) : null;
+    },
     onChange: markDirty, openLink, emptyBold: (e) => {
       const cmd = commandOf(e, state.settings);
       if (cmd) runCommand(cmd, e);

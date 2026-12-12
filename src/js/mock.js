@@ -62,6 +62,8 @@ const DEFAULT_SETTINGS = {
   block_context_menu: "system",
   code_exit_mode: "blank3",
   fold_save_state: true,
+  heading_fold: true,
+  click_below_fill: true,
   long_page_lazy: true,
   format_bar: true,
   format_bar_hidden: [],

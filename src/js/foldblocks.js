@@ -3,6 +3,7 @@
 // 只有首段匹配标记的引用块才显示折叠 UI；其他 Markdown 阅读器仍能看到全部内容。
 import { $prose, Plugin, PluginKey, Decoration, DecorationSet, NodeSelection, TextSelection } from "../vendor/milkdown.js";
 import { askText } from "./ui.js";
+import { revealHeadingFolds } from "./headingfold.js";
 
 const RE = /^\[!fold\]([+-])(?: (.*))?$/;
 
@@ -43,8 +44,9 @@ function override(view, positions) {
   view.dispatch(view.state.tr.setMeta(key, { open: positions }));
 }
 
-// 查找和目录跳转时，先把包住目标位置的折叠块展开，避免选区进入 display:none。
+// 查找和目录跳转时，先把包住目标位置的折叠块和收起的标题展开，避免选区进入 display:none。
 export function revealFolds(view, pos) {
+  revealHeadingFolds(view, pos);
   const $pos = view.state.doc.resolve(Math.max(0, Math.min(pos, view.state.doc.content.size)));
   const hidden = [];
   for (let depth = 1; depth <= $pos.depth; depth++) {
@@ -261,7 +263,8 @@ export const foldBlocks = $prose(() => new Plugin({
     },
     handleDOMEvents: {
       mousedown(view, event) {
-        if (event.button !== 0 || !view.editable || event.target !== view.dom) return false;
+        // 点正文下面的空白处已经处理过了(见 fillbelow.js)
+        if (event.defaultPrevented || event.button !== 0 || !view.editable || event.target !== view.dom) return false;
         const last = view.state.doc.lastChild;
         if (!foldInfo(last) || !isClosed(view.state, view.state.doc.content.size - last.nodeSize)) return false;
         const bounds = view.dom.lastElementChild?.getBoundingClientRect();

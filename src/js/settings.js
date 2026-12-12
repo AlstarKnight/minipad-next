@@ -265,6 +265,8 @@ export function openSettings() {
   $("#set-block-context").value = s.block_context_menu === "block" ? "block" : "system";
   $("#set-code-exit").value = ["blank2", "blank3", "ctrl"].includes(s.code_exit_mode) ? s.code_exit_mode : "blank3";
   $("#set-fold-save").checked = s.fold_save_state !== false;
+  $("#set-heading-fold").checked = s.heading_fold !== false;
+  $("#set-click-below").checked = s.click_below_fill !== false;
   $("#set-long-page").checked = s.long_page_lazy !== false;
   $("#set-image-paste").checked = s.image_paste !== false;
   $("#set-image-size").value = ["medium", "small"].includes(s.image_size) ? s.image_size : "full";
@@ -852,6 +854,8 @@ async function submitSettings() {
     block_context_menu: $("#set-block-context").value,
     code_exit_mode: $("#set-code-exit").value,
     fold_save_state: $("#set-fold-save").checked,
+    heading_fold: $("#set-heading-fold").checked,
+    click_below_fill: $("#set-click-below").checked,
     long_page_lazy: $("#set-long-page").checked,
     image_paste: $("#set-image-paste").checked,
     image_size: $("#set-image-size").value,

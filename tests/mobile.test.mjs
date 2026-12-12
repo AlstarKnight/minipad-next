@@ -3108,3 +3108,67 @@ test("template new page: long-press 新建页面 lists the 模板 notebook, fill
     assert.deepEqual(errors, []);
   } finally { await context.close(); }
 });
+
+// ---- 0.5.10:标题折叠、点正文下面的空白处 ----
+const HEADINGS = "## 甲\n\n甲的内容\n\n### 甲一\n\n甲一的内容\n\n## 乙\n\n乙的内容";
+const blocks = (page) => page.$$eval("#editor .ProseMirror > *", (els) => els.map((e) => (e.getClientRects().length ? "" : "~") + e.textContent));
+
+test("0.5.10: headings fold on the phone to the next heading of the same level; the file is untouched and the fold is remembered", async () => {
+  const { context, page, errors } = await open({ look: CLEAN });
+  try {
+    await page.evaluate((md) => { window.__mobileTest.disk[0].notes[1].content = md; }, HEADINGS);
+    await openPage(page, "二");
+    await page.locator(".ProseMirror h2").first().waitFor();
+    assert.equal(await page.locator("#editor .hfold-toggle").count(), 3, "every heading with text below gets a triangle");
+    const toggle = page.locator("#editor h2 .hfold-toggle").first();
+    assert.equal(await toggle.getAttribute("title"), "收起");
+    const [t, h] = [await toggle.boundingBox(), await page.locator(".ProseMirror h2").first().boundingBox()];
+    assert.ok(t.x + t.width <= h.x + 1 && t.x >= 0, `the triangle sits in the margin left of the heading: ${JSON.stringify([t, h])}`);
+    await toggle.click();
+    assert.deepEqual(await blocks(page), ["甲", "~甲的内容", "~甲一", "~甲一的内容", "乙", "乙的内容"]);
+    assert.equal(await page.locator("#editor h2 .hfold-toggle").first().getAttribute("title"), "展开");
+    assert.equal(await page.evaluate(() => window.__mobileTest.disk[0].notes[1].content), HEADINGS, "folding writes nothing");
+    await openPage(page, "一");
+    await openPage(page, "二");
+    await page.locator(".ProseMirror h2").first().waitFor();
+    assert.deepEqual(await blocks(page), ["甲", "~甲的内容", "~甲一", "~甲一的内容", "乙", "乙的内容"], "reopened folded");
+    // 目录跳到收起的小节:展开
+    await page.click("#open-outline");
+    await page.locator("#outline-list button", { hasText: "甲一" }).click();
+    assert.deepEqual(await blocks(page), ["甲", "甲的内容", "甲一", "甲一的内容", "乙", "乙的内容"]);
+    // 设置里关掉:没有三角
+    await page.click("#open-drawer");
+    await page.click("#drawer-open-settings");
+    assert.equal(await page.locator("#look-heading-fold").isChecked(), true, "on by default");
+    await page.locator("#look-heading-fold").uncheck();
+    await page.click("#close-settings");
+    assert.equal(await page.locator("#editor .hfold-toggle").count(), 0);
+    assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem("minipad-mobile-look")).heading_fold), false);
+    assert.deepEqual(errors, []);
+  } finally { await context.close(); }
+});
+
+test("0.5.10: tapping below the text while editing adds blank lines down to the tap and puts the caret there; reading does nothing", async () => {
+  const { context, page, errors } = await open();
+  try {
+    const last = await page.locator(".ProseMirror p").last().boundingBox();
+    await page.mouse.click(last.x + 40, last.y + last.height + 100);
+    const added = (await blocks(page)).length - 2;
+    assert.ok(added >= 2 && added <= 4, `about two lines further down: ${await blocks(page)}`);
+    const caret = await page.evaluate(() => getSelection().anchorNode?.parentElement?.closest?.("p") ?? getSelection().anchorNode);
+    assert.ok(caret, "the caret is in a paragraph");
+    const box = await page.locator(".ProseMirror p").last().boundingBox();
+    assert.ok(Math.abs(box.y + box.height / 2 - (last.y + last.height + 100)) < 30, "the caret line is where the tap was");
+    await page.keyboard.type("末尾");
+    await page.waitForFunction(() => window.__mobileTest.disk[0].notes[0].content.endsWith("末尾"));
+    const saved = await page.evaluate(() => window.__mobileTest.disk[0].notes[0].content);
+    assert.match(saved, /^# 标题\n\n第一段\n\n(<br \/>\n\n)+末尾$/);
+    // 阅读模式里点:什么也不加
+    await page.click("#mode");
+    const before = await blocks(page);
+    const end = await page.locator(".ProseMirror p").last().boundingBox();
+    await page.mouse.click(end.x + 40, end.y + end.height + 120);
+    assert.deepEqual(await blocks(page), before);
+    assert.deepEqual(errors, []);
+  } finally { await context.close(); }
+});

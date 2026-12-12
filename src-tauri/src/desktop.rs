@@ -166,6 +166,10 @@ pub struct Settings {
     code_exit_mode: String,
     /// 是否将折叠状态写入 Markdown；关闭时只调整界面显示。
     fold_save_state: bool,
+    /// 标题左边显示折叠三角,能收起标题下面的内容(0.5.10,见 headingfold.js)
+    heading_fold: bool,
+    /// 点正文下面的空白处时补上空行,光标放在点的那一行(0.5.10,见 fillbelow.js)
+    click_below_fill: bool,
     /// 很长的页面只排版看得见的部分(打字更快,见 editor.js 的 markLongPage)
     long_page_lazy: bool,
     /// 标签下面显示格式栏
@@ -447,6 +451,8 @@ impl Default for Settings {
             block_context_menu: "system".into(),
             code_exit_mode: "blank3".into(),
             fold_save_state: true,
+            heading_fold: true,
+            click_below_fill: true,
             long_page_lazy: true,
             format_bar: true,
             format_bar_hidden: Vec::new(),

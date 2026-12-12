@@ -16,6 +16,8 @@ import { DEFAULT_SHARE_PAGE, SHARE_PAGE_NAME, shareLines, shareBlock, insertShar
 import { attachmentMarkdown, imageMarkdown } from "./attachments.js";
 import { fillVars, CURSOR } from "./vars.js";
 import { revealFolds } from "./foldblocks.js";
+import { setHeadingFold } from "./headingfold.js";
+import { setClickBelow } from "./fillbelow.js";
 
 const invoke = window.__TAURI__?.core?.invoke;
 const el = (id) => document.getElementById(id);
@@ -900,7 +902,11 @@ function headingScroll(dom) {
 function currentHeading(list) {
   const line = el("page").getBoundingClientRect().top + coverHeight() + 40;
   let at = -1;
-  list.forEach((h, i) => { if ((view.nodeDOM(h.pos)?.getBoundingClientRect?.().top ?? Infinity) <= line) at = i; });
+  // 收起的标题下面的标题看不见(display: none),不算
+  list.forEach((h, i) => {
+    const dom = view.nodeDOM(h.pos);
+    if (dom?.getClientRects?.().length && dom.getBoundingClientRect().top <= line) at = i;
+  });
   return at;
 }
 function showOutline(open) {
@@ -1882,6 +1888,9 @@ function loadLook() {
     local_path_enabled: saved.local_path_enabled === true,
     // 很长的页面只排版看得见的部分(和电脑版设置里的同名字段一样)
     long_page_lazy: saved.long_page_lazy !== false,
+    // 标题折叠、点正文下面的空白处补空行(0.5.10,和电脑版设置里的同名字段一样)
+    heading_fold: saved.heading_fold !== false,
+    click_below_fill: saved.click_below_fill !== false,
     // 格式栏右边「自定义」挑的按钮和顺序(和电脑版设置里的同名字段一样)
     format_bar_hidden: Array.isArray(saved.format_bar_hidden) ? saved.format_bar_hidden : [],
     format_bar_order: Array.isArray(saved.format_bar_order) ? saved.format_bar_order : [],
@@ -1979,6 +1988,10 @@ function applyLook() {
   el("look-local-path").checked = look.local_path_enabled;
   el("look-long-page").checked = look.long_page_lazy;
   setLazyLongPages(look.long_page_lazy);
+  el("look-heading-fold").checked = look.heading_fold;
+  setHeadingFold(look.heading_fold);
+  el("look-click-below").checked = look.click_below_fill;
+  setClickBelow(look.click_below_fill);
   for (const b of el("look-link-open").children) b.setAttribute("aria-pressed", String(b.dataset.linkOpen === look.link_open));
   el("look-link-tap-edit").checked = look.link_tap_edit;
   el("look-page-links").checked = look.page_links;
@@ -2045,6 +2058,8 @@ for (const [box, attr, field] of [["look-share-max", "shareMax", "share_max_mb"]
 el("look-debug").addEventListener("change", (e) => setLook({ debug: e.target.checked }));
 el("look-local-path").addEventListener("change", (e) => setLook({ local_path_enabled: e.target.checked }));
 el("look-long-page").addEventListener("change", (e) => setLook({ long_page_lazy: e.target.checked }));
+el("look-heading-fold").addEventListener("change", (e) => setLook({ heading_fold: e.target.checked }));
+el("look-click-below").addEventListener("change", (e) => setLook({ click_below_fill: e.target.checked }));
 for (const b of el("look-link-open").children) b.addEventListener("click", () => setLook({ link_open: b.dataset.linkOpen }));
 el("look-link-tap-edit").addEventListener("change", (e) => setLook({ link_tap_edit: e.target.checked }));
 el("look-page-links").addEventListener("change", (e) => setLook({ page_links: e.target.checked }));
@@ -2368,6 +2383,8 @@ async function start() {
       mobile: true,
       mobileImagePlugin: images,
       onChange: (note) => { if (note === selected) scheduleSave(); },
+      // 收起的标题记在哪个名字下(见 headingfold.js),和电脑上一样是笔记本和页面名
+      pageKey: (note) => (note?.name != null && note.book != null ? JSON.stringify([note.book, note.name]) : null),
       openLink,
       emptyBold: () => {},
     });
