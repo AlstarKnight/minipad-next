@@ -271,6 +271,7 @@ export function openSettings() {
   $("#set-heading-level").checked = s.heading_level !== false;
   updateHeadingFoldOptions();
   $("#set-click-below").checked = s.click_below_fill !== false;
+  $("#set-slash-menu").checked = s.slash_menu !== false;
   $("#set-long-page").checked = s.long_page_lazy !== false;
   $("#set-image-paste").checked = s.image_paste !== false;
   $("#set-image-size").value = ["medium", "small"].includes(s.image_size) ? s.image_size : "full";
@@ -880,6 +881,7 @@ async function submitSettings() {
     heading_fold_color: headingFoldColor.value,
     heading_level: $("#set-heading-level").checked,
     click_below_fill: $("#set-click-below").checked,
+    slash_menu: $("#set-slash-menu").checked,
     long_page_lazy: $("#set-long-page").checked,
     image_paste: $("#set-image-paste").checked,
     image_size: $("#set-image-size").value,

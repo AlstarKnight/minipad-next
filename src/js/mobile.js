@@ -18,6 +18,7 @@ import { fillVars, CURSOR } from "./vars.js";
 import { revealFolds } from "./foldblocks.js";
 import { setHeadingFold, setHeadingFoldStyle } from "./headingfold.js";
 import { setClickBelow } from "./fillbelow.js";
+import { setSlashHost, setSlashMenu } from "./slashmenu.js";
 
 const invoke = window.__TAURI__?.core?.invoke;
 const el = (id) => document.getElementById(id);
@@ -651,6 +652,11 @@ setPageLinkHost({
   candidates: () => [...books.filter((b) => b.name === currentBook), ...books.filter((b) => b.name !== currentBook)]
     .flatMap((b) => b.notes.filter((n) => b.name !== currentBook || n.name !== selected?.name).map((n) => ({ book: b.name, name: n.name }))),
   open: (target) => void openPageLink(target),
+});
+// 「/」菜单的图片和底栏「＋ 图片」一样;手机上没有附件
+setSlashHost({
+  can: (kind) => kind === "image" && !el("insert-image").disabled,
+  pick: () => el("insert-image").click(),
 });
 async function openPageLink(target) {
   const r = resolveTarget(linkIndex(), target, currentBook);
@@ -1893,6 +1899,8 @@ function loadLook() {
     heading_fold: saved.heading_fold !== false,
     heading_fold_color: tidyAccent(typeof saved.heading_fold_color === "string" ? saved.heading_fold_color : ""),
     click_below_fill: saved.click_below_fill !== false,
+    // 打「/」弹出快速插入菜单(0.5.10,和电脑版设置里的同名字段一样)
+    slash_menu: saved.slash_menu !== false,
     // 格式栏右边「自定义」挑的按钮和顺序(和电脑版设置里的同名字段一样)
     format_bar_hidden: Array.isArray(saved.format_bar_hidden) ? saved.format_bar_hidden : [],
     format_bar_order: Array.isArray(saved.format_bar_order) ? saved.format_bar_order : [],
@@ -2000,6 +2008,8 @@ function applyLook() {
   }
   el("look-click-below").checked = look.click_below_fill;
   setClickBelow(look.click_below_fill);
+  el("look-slash-menu").checked = look.slash_menu;
+  setSlashMenu(look);
   for (const b of el("look-link-open").children) b.setAttribute("aria-pressed", String(b.dataset.linkOpen === look.link_open));
   el("look-link-tap-edit").checked = look.link_tap_edit;
   el("look-page-links").checked = look.page_links;
@@ -2068,6 +2078,7 @@ el("look-local-path").addEventListener("change", (e) => setLook({ local_path_ena
 el("look-long-page").addEventListener("change", (e) => setLook({ long_page_lazy: e.target.checked }));
 el("look-heading-fold").addEventListener("change", (e) => setLook({ heading_fold: e.target.checked }));
 el("look-click-below").addEventListener("change", (e) => setLook({ click_below_fill: e.target.checked }));
+el("look-slash-menu").addEventListener("change", (e) => setLook({ slash_menu: e.target.checked }));
 for (const b of el("look-link-open").children) b.addEventListener("click", () => setLook({ link_open: b.dataset.linkOpen }));
 el("look-link-tap-edit").addEventListener("change", (e) => setLook({ link_tap_edit: e.target.checked }));
 el("look-page-links").addEventListener("change", (e) => setLook({ page_links: e.target.checked }));

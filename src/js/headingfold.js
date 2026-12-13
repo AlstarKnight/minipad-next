@@ -55,8 +55,9 @@ export function setHeadingFoldStyle({ show = "hover", color = "" } = {}) {
   root.dataset.hfoldGrad = "";
 }
 
-// 标题下面的内容:同一层里后面的块,直到下一个同级或更高级的标题。返回 [开始, 结束);没有内容时是 null
-function section(doc, pos) {
+// 标题下面的内容:同一层里后面的块,直到下一个同级或更高级的标题。返回 [开始, 结束);没有内容时是 null。
+// 点标题左边的「H1」复制这一节也用它(blocks.js)
+export function section(doc, pos) {
   const node = doc.nodeAt(pos);
   if (node?.type.name !== "heading") return null;
   const $pos = doc.resolve(pos);
@@ -71,8 +72,8 @@ function section(doc, pos) {
   return to > from ? [from, to] : null;
 }
 
-// ▾;收起时 CSS 把它转成 ▸
-const ICON = '<svg viewBox="0 0 10 10" aria-hidden="true"><path d="M1.8 3.4h6.4L5 7.1z"/></svg>';
+// ▾;收起时 CSS 把它转成 ▸。折叠块(foldblocks.js)也用这个三角
+export const TRIANGLE = '<svg viewBox="0 0 10 10" aria-hidden="true"><path d="M1.8 3.4h6.4L5 7.1z"/></svg>';
 
 function toggleButton(shut) {
   const b = document.createElement("button");
@@ -82,7 +83,7 @@ function toggleButton(shut) {
   b.title = shut ? "展开" : "收起";
   b.setAttribute("aria-label", shut ? "展开这一节" : "收起这一节");
   b.setAttribute("aria-expanded", String(!shut));
-  b.innerHTML = ICON;
+  b.innerHTML = TRIANGLE;
   // 不让编辑器把光标挪过来,也不让手机弹出键盘
   b.addEventListener("mousedown", (e) => { e.preventDefault(); e.stopPropagation(); });
   b.addEventListener("click", (e) => {

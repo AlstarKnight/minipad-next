@@ -585,12 +585,14 @@ html[data-find-pos="bottom"] #status { order: 2; }
 .block-handle:hover, .block-handle:focus-visible { color: var(--text); background: color-mix(in srgb, var(--text) 10%, transparent); }
 .block-handle:active { cursor: grabbing; background: color-mix(in srgb, var(--text) 16%, transparent); }
 .block-handle.dragging { color: var(--accent); background: var(--accent-soft); }
-/* 标题行手柄左边的级别标签(H1…H6):只是标识,不能点 */
+/* 标题行手柄左边的级别标签(H1…H6):点一下复制这一节,指着时和手柄一样加深 */
 .block-level {
-  position: absolute; z-index: 6; width: 20px; height: 24px;
-  font: 11px/24px var(--mono); text-align: center; color: var(--faint, var(--muted));
-  pointer-events: none; user-select: none; transition: opacity 0.12s, visibility 0s;
+  position: absolute; z-index: 6; width: 20px; height: 24px; padding: 0; border-radius: 5px;
+  font: 11px/24px var(--mono); text-align: center; color: var(--faint, var(--muted)); background: none;
+  user-select: none; transition: opacity 0.12s, visibility 0s, color 0.12s, background-color 0.12s;
 }
+.block-level:hover, .block-level:focus-visible { color: var(--text); background: color-mix(in srgb, var(--text) 10%, transparent); }
+.block-level:active { background: color-mix(in srgb, var(--text) 16%, transparent); }
 .block-drop-line { position: absolute; z-index: 5; height: 2px; border-radius: 2px; background: var(--accent); pointer-events: none; }
 /* 手柄和级别标签消失时淡出,淡出的时候已经点不到了 */
 .block-handle[hidden], .block-level[hidden] { opacity: 0; visibility: hidden; pointer-events: none; transition: opacity 0.12s, visibility 0s 0.12s; }
@@ -658,14 +660,20 @@ html[data-hfold-grad] #editor .hfold-toggle:not(:hover, :active, :focus-visible)
 #editor a { color: var(--accent); cursor: text; }
 #editor blockquote { margin: 0.5em 0; padding: 0.1em 0.9em; color: var(--muted); border-left: 3px solid var(--bar-border); }
 /* 折叠块保存成带 [!fold] 标记的普通 Markdown 引用；折叠仅控制编辑界面的可见性。 */
-#editor blockquote.fold-block { background: var(--code-bg); border: 1px solid var(--code-border); border-radius: 7px; padding: 5px 10px; color: var(--text); }
+/* 折叠块:「▾ 标题」,里面的内容缩进到标题文字下面。0.5.10 起没有底色和边框(以前像代码块),
+   三角和标题折叠的一样,指着变深灰 */
+#editor blockquote.fold-block { background: none; border: 0; border-radius: 0; padding: 0 0 0 28px; color: var(--text); }
 #editor blockquote.fold-block > p:first-of-type { display: none; }
 #editor blockquote.fold-block.fold-closed > :not(.fold-heading) { display: none; }
-.fold-heading { display: flex; align-items: center; gap: 6px; min-height: 30px; }
-.fold-heading button { color: var(--text); padding: 4px; border-radius: 4px; }
-.fold-heading button:hover { background: var(--accent-soft); }
-.fold-heading .fold-toggle { flex: none; width: 24px; font-size: 15px; }
-.fold-heading .fold-title { flex: 1; text-align: left; font-weight: 600; overflow-wrap: anywhere; }
+#editor blockquote.fold-block > .fold-heading { margin-left: -28px; }
+.fold-heading { display: flex; align-items: center; min-height: 30px; }
+.fold-heading button { color: var(--text); padding: 4px; border-radius: 5px; }
+.fold-heading button:hover { background: color-mix(in srgb, var(--text) 10%, transparent); }
+.fold-heading .fold-toggle { flex: none; display: flex; align-items: center; justify-content: center; width: 24px; height: 24px; color: var(--muted); }
+.fold-heading .fold-toggle:hover { color: var(--text); }
+.fold-heading .fold-toggle svg { width: 10px; height: 10px; fill: currentColor; stroke: none; }
+.fold-closed > .fold-heading .fold-toggle svg { transform: rotate(-90deg); }
+.fold-heading .fold-title { flex: 0 1 auto; text-align: left; font-weight: 600; overflow-wrap: anywhere; }
 #editor blockquote.fold-block > :last-child:not(.fold-heading) { margin-bottom: 0.1em; }
 #editor hr { border: none; border-top: 1px solid var(--code-border); margin: 1em 0; }
 #editor hr.ProseMirror-selectednode { border-top-color: var(--accent); }
@@ -2189,6 +2197,30 @@ html[data-side="rail"] .side-list { align-items: center; gap: 6px; padding: 10px
 .page-link-menu button span { min-width: 0; overflow-wrap: anywhere; }
 .page-link-menu button small { flex-shrink: 0; max-width: 45%; overflow-wrap: anywhere; text-align: right; color: var(--muted); font-size: 11px; }
 .page-link-menu button.active { background: var(--accent-soft); }
+
+/* ---------- 打「/」快速插入(0.5.10,见 js/slashmenu.js):照语雀的样子,颜色跟着主题 ---------- */
+.slash-menu { width: 300px; max-width: calc(100vw - 8px); max-height: 380px; overflow-y: auto; overscroll-behavior: contain; padding: 4px 6px 6px; }
+.slash-menu .sm-title { padding: 8px 8px 4px; font-size: 12px; color: var(--muted); }
+/* 最近使用:一排小块,下面一条线隔开常用格式 */
+.slash-menu .sm-chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 2px 8px 10px; margin-bottom: 4px; border-bottom: 1px solid var(--code-border); }
+.slash-menu .sm-chips button { width: auto; padding: 3px 10px; border-radius: 6px; background: var(--code-bg); font-size: 12.5px; }
+/* 常用格式:六个一排,只有图标(指着有名字和简写) */
+.slash-menu .sm-grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 2px; padding-top: 4px; }
+.slash-menu .sm-grid button { display: flex; align-items: center; justify-content: center; height: 34px; padding: 0; font: 600 14px/1 var(--sans); color: var(--text); }
+.slash-menu .sm-grid small, .slash-menu .sm-icon small { font-size: 10px; margin: 4px 0 0 1px; }
+/* 基础:图标和名字,两个一排;功能块和搜索结果:一行一个,名字下面是说明,右边是简写 */
+.slash-menu .sm-tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 6px; }
+.slash-menu .sm-tiles button, .slash-menu .sm-rows button { display: flex; align-items: center; gap: 10px; padding: 5px 8px; }
+.slash-menu .sm-icon {
+  flex: none; display: flex; align-items: center; justify-content: center; width: 30px; height: 30px;
+  border: 1px solid var(--code-border); border-radius: 7px; background: var(--panel); color: var(--text); font: 600 13px/1 var(--sans);
+}
+.slash-menu svg { width: 16px; height: 16px; }
+.slash-menu .sm-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.slash-menu .sm-name { font-size: 13.5px; color: var(--text); }
+.slash-menu .sm-desc { font-size: 11.5px; color: var(--muted); overflow-wrap: anywhere; }
+.slash-menu .sm-key { flex: none; align-self: flex-start; margin-top: 2px; font: 11.5px var(--mono); color: var(--faint, var(--muted)); }
+.slash-menu button.active, .slash-menu .sm-chips button:hover { background: var(--accent-soft); }
 
 /* WebDAV 正在同步的轻量状态提示，避免旋转整条状态文字。 */
 .webdav-state-icon.spinning { display: inline-block; animation: webdav-rotate 1.3s linear infinite; }

@@ -121,6 +121,8 @@ html[data-mobile] #editor .ProseMirror blockquote {
   margin: 12px 0; padding: 10px 14px; background: var(--canvas);
   border-left: 3px solid var(--accent); border-radius: 0 10px 10px 0;
 }
+/* 折叠块不是引用的样子:和电脑一样只有「▾ 标题」,内容缩进(0.5.10) */
+html[data-mobile] #editor .ProseMirror blockquote.fold-block { padding: 0 0 0 28px; background: none; border: 0; border-radius: 0; }
 html[data-mobile] #editor .ProseMirror table { display: block; max-width: 100%; overflow-x: auto; }
 html[data-mobile] #editor .ProseMirror pre { overflow-x: auto; max-width: 100%; }
 html[data-mobile] #editor .ProseMirror img { display: inline-block; max-width: 100%; height: auto; border-radius: 10px; }
@@ -246,6 +248,9 @@ html[data-mobile] .mobile-toast { position: fixed; z-index: 50; left: 50%; botto
   font-size: 13px; box-shadow: var(--mobile-shadow); text-align: center; }
 html[data-mobile] #ctx.menu, html[data-mobile] .fb-pop.menu,
 html[data-mobile] .cb-lang-menu.menu, html[data-mobile] .page-link-menu.menu { z-index: 52; max-width: calc(100vw - 12px); max-height: 60dvh; overflow-y: auto; }
+/* 「/」快速插入菜单(0.5.10):盖在底栏上面,手指点的格子大一点 */
+html[data-mobile] .slash-menu.menu { z-index: 52; max-width: calc(100vw - 12px); }
+html[data-mobile] .slash-menu .sm-grid button { height: 40px; }
 /* The same palette twice: the media query paints dark before the script runs; the data-theme rule
    (set from the system setting) is more specific than the shared editor's :root[data-theme="dark"],
    so these greens win over its orange accent. */

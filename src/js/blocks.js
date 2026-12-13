@@ -1,11 +1,13 @@
 // ---------- 顶层 Markdown 块的菜单与拖放 ----------
 // 直接操作 ProseMirror 节点；笔记仍用原有 Markdown 读写，不另存块结构。
-import { $prose, Plugin, TextSelection, closeHistory } from "../vendor/milkdown.js";
+import { $prose, Plugin, TextSelection, closeHistory, serializerCtx } from "../vendor/milkdown.js";
 import { openMenu, toast } from "./ui.js";
 import { foldInfo, foldIsClosed, newFold, unfoldQuote, setFold } from "./foldblocks.js";
 import { blockLocation, moveNested, changeNested, listLevel } from "./nestedblocks.js";
 import { tableItems } from "./tableblocks.js";
 import { codeLines, plainText, COPY_CODE_ORIGIN } from "./toolbar.js";
+import { section } from "./headingfold.js";
+import { copyText } from "./codeblock.js";
 
 
 let blockEnabled = true;
@@ -104,8 +106,9 @@ const GRIP = '<svg viewBox="0 0 8 14" aria-hidden="true">' +
   [2, 7, 12].map((y) => `<circle cx="2" cy="${y}" r="1.25"/><circle cx="6" cy="${y}" r="1.25"/>`).join("") + "</svg>";
 
 class BlockHandles {
-  constructor(view) {
+  constructor(view, ctx) {
     this.view = view;
+    this.ctx = ctx;
     this.host = document.getElementById("main");
     this.scroller = document.getElementById("editor");
     this.index = -1;
@@ -124,9 +127,11 @@ class BlockHandles {
     this.handle.setAttribute("aria-label", "管理当前块");
     this.handle.draggable = true;
     this.handle.hidden = true;
-    this.level = document.createElement("span");
+    // 标题行最左边的级别标签(H1…H6),点一下复制这一节(copySection)
+    this.level = document.createElement("button");
+    this.level.type = "button";
     this.level.className = "block-level";
-    this.level.setAttribute("aria-hidden", "true");
+    this.level.title = "复制这一节";
     this.level.hidden = true;
     // 手柄停在哪个标题旁边,那个标题的折叠三角也显示(见 markRow)
     this.row = null;
@@ -150,7 +155,7 @@ class BlockHandles {
     this.onLeave = (e) => {
       // 从手柄回到编辑区时交给 onMove 判断，真正离开编辑区和手柄才隐藏
       if (this.dragging === -1 && !this.pointerDown && !this.handle.contains(e.relatedTarget) &&
-        !this.view.dom.contains(e.relatedTarget)) this.show(-1);
+        !this.level.contains(e.relatedTarget) && !this.view.dom.contains(e.relatedTarget)) this.show(-1);
     };
     // 按住手柄到 dragstart 之间保留 DOM，否则浏览器会取消拖动。
     this.onPress = (e) => { if (e.button === 0) this.pointerDown = true; };
@@ -240,6 +245,22 @@ class BlockHandles {
     this.view.dom.addEventListener("drop", this.onDrop, true);
     this.scroller.addEventListener("scroll", this.onScroll);
     this.handle.addEventListener("mouseleave", this.onLeave);
+    this.level.addEventListener("mouseleave", this.onLeave);
+    // 按下时不抢编辑区的焦点,复制完光标还在原处
+    this.level.addEventListener("mousedown", (e) => e.preventDefault());
+    this.level.addEventListener("click", () => this.copySection());
+  }
+
+  // 复制标题和它下面的内容(到下一个同级或更高级标题之前,收起的也算),按存盘时的 Markdown 写法
+  async copySection() {
+    const loc = this.activeLoc;
+    if (loc?.node.type.name !== "heading") return;
+    const { doc, schema } = this.view.state;
+    const end = section(doc, loc.pos)?.[1] ?? loc.pos + loc.node.nodeSize;
+    const $pos = doc.resolve(loc.pos);
+    const part = schema.topNodeType.createAndFill(null, $pos.parent.content.cut(loc.pos - $pos.start(), end - $pos.start()));
+    const text = part ? this.ctx.get(serializerCtx)(part).replace(/\n+$/, "") : doc.textBetween(loc.pos, end, "\n\n");
+    toast((await copyText(text)) ? "已复制这一节" : "复制失败");
   }
 
   cellPosition(cell) {
@@ -450,9 +471,9 @@ class BlockHandles {
       act: () => this.change(index, action, kind),
     })), x, y);
     openMenu([
+      { id: "block-convert", label: "转换块类型 ›", act: () => types("convert") },
       { id: "block-insert-before", label: "在上方插入块 ›", act: () => types("insert-before") },
       { id: "block-insert-after", label: "在下方插入块 ›", act: () => types("insert-after") },
-      { id: "block-convert", label: "转换块类型 ›", act: () => types("convert") },
       ...(foldInfo(node) ? [{ id: "block-fold-toggle", label: foldIsClosed(this.view, blockAt(this.view.state.doc, index)) ? "展开折叠块" : "收起折叠块", act: () => setFold(this.view, blockAt(this.view.state.doc, index), { closed: !foldIsClosed(this.view, blockAt(this.view.state.doc, index)) }) }] : []),
       { id: "block-up", label: "上移一块", disabled: index === 0, act: () => this.move(index, index - 1) },
       { id: "block-down", label: "下移一块", disabled: index === this.view.state.doc.childCount - 1, act: () => this.move(index, index + 2) },
@@ -527,9 +548,9 @@ class BlockHandles {
       if (!okay) toast("上一个块不是可嵌套的引用或折叠块");
     };
     openMenu([
+      { id: "block-convert", label: "转换块类型 ›", disabled: listItem && !singleItemList, act: () => convert("convert") },
       { id: "block-insert-before", label: "在上方插入块 ›", act: () => convert("insert-before") },
       { id: "block-insert-after", label: "在下方插入块 ›", act: () => convert("insert-after") },
-      { id: "block-convert", label: "转换块类型 ›", disabled: listItem && !singleItemList, act: () => convert("convert") },
       ...(outerQuote ? [{ id: "block-outer", label: "管理外层引用／折叠块 ›", act: () => {
         if (outerQuote.parent.type.name === "doc") this.menu(outerQuote.index, x, y);
         else this.menuNested(outerQuote, x, y);
@@ -576,4 +597,4 @@ class BlockHandles {
   }
 }
 
-export const blockManager = $prose(() => new Plugin({ view: (view) => new BlockHandles(view) }));
+export const blockManager = $prose((ctx) => new Plugin({ view: (view) => new BlockHandles(view, ctx) }));

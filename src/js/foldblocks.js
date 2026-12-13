@@ -3,7 +3,7 @@
 // 只有首段匹配标记的引用块才显示折叠 UI；其他 Markdown 阅读器仍能看到全部内容。
 import { $prose, Plugin, PluginKey, Decoration, DecorationSet, NodeSelection, TextSelection } from "../vendor/milkdown.js";
 import { askText } from "./ui.js";
-import { revealHeadingFolds } from "./headingfold.js";
+import { revealHeadingFolds, TRIANGLE } from "./headingfold.js";
 
 const RE = /^\[!fold\]([+-])(?: (.*))?$/;
 
@@ -189,7 +189,7 @@ function header(pos, info) {
   arrow.className = "fold-toggle";
   arrow.title = info.closed ? "展开折叠块" : "收起折叠块";
   arrow.setAttribute("aria-expanded", String(!info.closed));
-  arrow.textContent = info.closed ? "▸" : "▾";
+  arrow.innerHTML = TRIANGLE;
   const title = document.createElement("button");
   title.type = "button";
   title.className = "fold-title";

@@ -176,6 +176,8 @@ pub struct Settings {
     heading_level: bool,
     /// 点正文下面的空白处时补上空行,光标放在点的那一行(0.5.10,见 fillbelow.js)
     click_below_fill: bool,
+    /// 打「/」弹出快速插入菜单(0.5.10,见 slashmenu.js)
+    slash_menu: bool,
     /// 很长的页面只排版看得见的部分(打字更快,见 editor.js 的 markLongPage)
     long_page_lazy: bool,
     /// 标签下面显示格式栏
@@ -462,6 +464,7 @@ impl Default for Settings {
             heading_fold_color: String::new(),
             heading_level: true,
             click_below_fill: true,
+            slash_menu: true,
             long_page_lazy: true,
             format_bar: true,
             format_bar_hidden: Vec::new(),

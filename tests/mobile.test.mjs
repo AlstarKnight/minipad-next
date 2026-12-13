@@ -3188,6 +3188,51 @@ test("0.5.10: the phone's fold triangle sits faintly in the page margin with a 3
   } finally { await context.close(); }
 });
 
+test("0.5.10: typing / on the phone opens the quick insert menu on screen; images come from the image picker, no attachments; the setting turns it off", async () => {
+  const { context, page, errors } = await open({ look: CLEAN });
+  try {
+    const menu = page.locator(".slash-menu");
+    const ids = () => menu.locator("[data-slash]").evaluateAll((els) => els.map((e) => e.dataset.slash));
+    await page.locator(".ProseMirror p").last().click();
+    await page.keyboard.press("End");
+    await page.keyboard.press("Enter");
+    await page.keyboard.type("/");
+    await menu.waitFor();
+    const list = await ids();
+    assert.ok(list.includes("image") && list.includes("codeblock") && !list.includes("file"), list.join());
+    const box = await menu.boundingBox();
+    assert.ok(box.x >= 0 && box.x + box.width <= 390 && box.y >= 0 && box.y + box.height <= 740, `on screen: ${JSON.stringify(box)}`);
+    // 打字筛,点一下选
+    await page.keyboard.type("zdk");
+    await page.waitForFunction(() => document.querySelectorAll(".slash-menu [data-slash]").length === 1);
+    await menu.locator('[data-slash="fold"]').click();
+    await page.keyboard.type("里面");
+    await page.waitForFunction(() => window.__mobileTest.disk[0].notes[0].content.endsWith("> [!fold]+ 折叠块\n>\n> 里面"));
+    // 图片:和底栏「＋ 图片」一样选文件
+    const picked = page.waitForEvent("filechooser");
+    await page.locator(".ProseMirror p", { hasText: "第一段" }).click();
+    await page.keyboard.press("End");
+    await page.keyboard.type("/tp");
+    await page.waitForFunction(() => document.querySelector(".slash-menu .active")?.dataset.slash === "image");
+    await page.keyboard.press("Enter");
+    await (await picked).setFiles({ name: "pic.png", mimeType: "image/png", buffer: TINY_PNG });
+    await page.waitForFunction(() => window.__mobileTest.disk[0].notes[0].content.includes("第一段![pic](assets/test.png)"));
+    // 设置里关掉
+    await page.click("#open-drawer");
+    await page.click("#drawer-open-settings");
+    assert.equal(await page.locator("#look-slash-menu").isChecked(), true, "on by default");
+    await page.locator("#look-slash-menu").uncheck();
+    await page.click("#close-settings");
+    await page.locator(".ProseMirror p", { hasText: "第一段" }).click();
+    await page.keyboard.press("End");
+    await page.keyboard.type(" /");
+    await page.waitForTimeout(150);
+    assert.equal(await menu.isVisible(), false, "off");
+    assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem("minipad-mobile-look")).slash_menu), false);
+    assert.deepEqual(errors, []);
+  } finally { await context.close(); }
+});
+
 test("0.5.10: tapping below the text while editing adds blank lines down to the tap and puts the caret there; reading does nothing", async () => {
   const { context, page, errors } = await open();
   try {

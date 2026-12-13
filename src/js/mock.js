@@ -67,6 +67,7 @@ const DEFAULT_SETTINGS = {
   heading_fold_color: "",
   heading_level: true,
   click_below_fill: true,
+  slash_menu: true,
   long_page_lazy: true,
   format_bar: true,
   format_bar_hidden: [],

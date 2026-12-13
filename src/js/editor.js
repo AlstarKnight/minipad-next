@@ -37,6 +37,7 @@ import { codeBlockWithTitle, codeBlockView, codeHighlight, setCodeFoldPersistenc
 import { blockManager, applyBlockSettings } from "./blocks.js";
 import { foldBlocks, revealFolds, safeDocumentEnd, setFoldPersistence } from "./foldblocks.js";
 import { headingFold, setHeadingFold, setHeadingFoldStyle, showHeadingFolds } from "./headingfold.js";
+import { slashMenu, setSlashMenu } from "./slashmenu.js";
 import { fillBelow, setClickBelow } from "./fillbelow.js";
 import { formatBar, selectionBar, setFormatBarItems, setSelectionBar } from "./formatbar.js";
 import { colorSpans, colorHandlers, textColor, textBg } from "./colors.js";
@@ -561,9 +562,10 @@ export async function createEditor(opts) {
       c.update(remarkStringifyOptionsCtx, (o) => ({ ...o, bullet: "-", rule: "-", handlers: { ...o.handlers, text: writeText, ...colorHandlers } }));
       c.set(linkAttr.key, () => ({ title: "Ctrl+点击打开链接" }));
     })
-    // 页面链接的补全列表开着时,上下键、回车、Tab、Esc 归它;片段和行内计算要先看 Tab;
+    // 页面链接的补全列表、「/」快速插入菜单开着时,上下键、回车、Tab、Esc 归它们;片段和行内计算要先看 Tab;
     // 然后是自己的按键,先于 Milkdown 自带的按键处理(Shift+Enter、Ctrl+B 等)
     .use(pageLinkPlugin)
+    .use(slashMenu)
     .use(expandPlugin)
     .use(keys)
     // 不要 Milkdown 给标题算 id 的插件:没有地方用到标题的 id(大纲、跳转都按位置),
@@ -831,6 +833,7 @@ export function applyEditorSettings(s) {
   setHeadingFold(s.heading_fold !== false);
   setHeadingFoldStyle({ show: s.heading_fold_show, color: s.heading_fold_color });
   setClickBelow(s.click_below_fill !== false);
+  setSlashMenu(s);
   setLangMenu(s.code_lang_menu !== false);
   setTitleColorButton(s.code_title_color !== false);
   applyBlockSettings(s);

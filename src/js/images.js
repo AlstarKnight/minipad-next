@@ -110,6 +110,21 @@ async function insertAttachments(view, files, pos) {
   view.focus();
 }
 
+// 「/」菜单里的图片、附件(0.5.10):选文件,插在光标处(和粘贴、拖进来的一样存进 assets)
+export function pickFiles(view, kind) {
+  const input = document.createElement("input");
+  input.type = "file";
+  input.multiple = true;
+  if (kind === "image") input.accept = Object.keys(TYPES).join(",");
+  input.addEventListener("change", () => {
+    const files = [...input.files];
+    const pos = view.state.selection.from;
+    if (kind === "image") void insertImages(view, imageFiles(files), pos);
+    else void insertAttachments(view, files, pos);
+  });
+  input.click();
+}
+
 class ImageView {
   constructor(node) {
     this.dom = document.createElement("img");
