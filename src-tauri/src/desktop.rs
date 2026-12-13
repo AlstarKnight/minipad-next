@@ -166,6 +166,18 @@ pub struct Settings {
     code_exit_mode: String,
     /// 是否将折叠状态写入 Markdown；关闭时只调整界面显示。
     fold_save_state: bool,
+    /// 标题左边显示折叠三角,能收起标题下面的内容(0.5.10,见 headingfold.js)
+    heading_fold: bool,
+    /// 折叠三角:悬停时显示("hover")或一直淡淡地显示("always")
+    heading_fold_show: String,
+    /// 折叠三角的颜色(纯色或渐变);空的跟随文字灰
+    heading_fold_color: String,
+    /// 标题行手柄左边显示级别标签 H1…H6
+    heading_level: bool,
+    /// 点正文下面的空白处时补上空行,光标放在点的那一行(0.5.10,见 fillbelow.js)
+    click_below_fill: bool,
+    /// 打「/」弹出快速插入菜单(0.5.10,见 slashmenu.js)
+    slash_menu: bool,
     /// 很长的页面只排版看得见的部分(打字更快,见 editor.js 的 markLongPage)
     long_page_lazy: bool,
     /// 标签下面显示格式栏
@@ -447,6 +459,12 @@ impl Default for Settings {
             block_context_menu: "system".into(),
             code_exit_mode: "blank3".into(),
             fold_save_state: true,
+            heading_fold: true,
+            heading_fold_show: "hover".into(),
+            heading_fold_color: String::new(),
+            heading_level: true,
+            click_below_fill: true,
+            slash_menu: true,
             long_page_lazy: true,
             format_bar: true,
             format_bar_hidden: Vec::new(),
@@ -1117,6 +1135,7 @@ fn tidy_settings(s: &mut Settings) {
     tidy_color(&mut s.local_path_color);
     tidy_color(&mut s.attachment_color);
     tidy_color(&mut s.backlinks_color);
+    tidy_color(&mut s.heading_fold_color);
     tidy_color(&mut s.page_link_color);
     tidy_color(&mut s.page_link_broken_color);
     tidy_color(&mut s.webdav_status_color);
@@ -1138,6 +1157,7 @@ fn tidy_settings(s: &mut Settings) {
     pick_one(&mut s.find_bar_pos, &["top", "bottom"]);
     pick_one(&mut s.block_context_menu, &["system", "block"]);
     pick_one(&mut s.code_exit_mode, &["blank3", "blank2", "ctrl"]);
+    pick_one(&mut s.heading_fold_show, &["hover", "always"]);
     pick_one(&mut s.conflict_mode, &["copy", "overwrite"]);
     pick_one(&mut s.local_path_click, &["ctrl", "click"]);
     pick_one(&mut s.local_path_underline, &["solid", "dashed", "none"]);

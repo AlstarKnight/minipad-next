@@ -49,6 +49,7 @@ const SETTINGS = {
   color_library_rev: 1, // 测试里的颜色库按最新内置颜色算，启动时不再补 0.3.11 的渐变
   material_library: [], // 旧测试只看纯色和渐变；材质色的测试自己放默认材质库
   block_context_menu: "block", // 既有块管理测试仍使用右键块菜单；实际默认改回系统右键
+  click_below_fill: false, // 旧测试点编辑区空白处让光标到最后一行末尾;点下面补空行(默认打开)有自己的测试
   font_size: 14,
   notes_dir: "",
   backup_enabled: true,
@@ -1615,7 +1616,8 @@ describe("block editor review regressions", () => {
     await p.locator("#editor .ProseMirror > p").hover();
     assert.ok(await p.locator(".block-handle").isHidden(), "no block handle when disabled");
     const padding = await p.locator("#editor .ProseMirror").evaluate((el) => getComputedStyle(el).paddingLeft);
-    assert.equal(padding, "14px", "original editor margin restored");
+    // 0.5.10:标题折叠开着(默认),左边只留出折叠三角的地方;两个都关才是原来的 14px(见 0.5.10 的测试)
+    assert.equal(padding, "30px", "room for the heading-fold triangle only");
     await p.locator("#editor .ProseMirror > p").click();
     await p.keyboard.press("Control+End");
     await p.keyboard.type("继续");
@@ -8430,5 +8432,543 @@ describe("0.5.6: backlinks", () => {
     await sleep(300);
     assert.equal(await p.locator("#backlinks").isHidden(), true);
     assert.equal(await p.getAttribute("#main", "data-backlinks"), null);
+  });
+});
+
+// ---------- 0.5.10:代码块标题、标题折叠、点正文下面的空白处 ----------
+describe("0.5.10 editor", () => {
+  // 每个顶层块:看不见的(收起的)前面加 ~
+  const blocks = (p) => p.$$eval("#editor .ProseMirror > *", (els) => els.map((e) => (e.getClientRects().length ? "" : "~") + e.textContent));
+  const overflow = (input) => input.evaluate((e) => e.scrollWidth - e.clientWidth);
+
+  ui("code block titles show in full while the row has room (Magnet was cut to Mag…); only a title too long for the row is shortened", {
+    seed: seed({ "": { 页: "```text Magnet\n\n```\n\n```text MMMMWWWWmmmm\n\n```\n\n```\n\n```\n\n```text " + "长".repeat(80) + "\n\n```" } }),
+  }, async (h) => {
+    const { p } = h;
+    const titles = p.locator("#editor .cb-title");
+    await until(() => titles.count(), 4, "four code blocks");
+    assert.equal(await overflow(titles.nth(0)), 0, "Magnet is not cut");
+    assert.equal(await overflow(titles.nth(1)), 0, "wide letters are not cut");
+    // 打一个标题(截图里的做法):打完以后也不截
+    await p.locator("#editor .codeblock").nth(2).hover();
+    await titles.nth(2).click();
+    await p.keyboard.type("Magnet");
+    await p.keyboard.press("Enter");
+    assert.equal(await titles.nth(2).inputValue(), "Magnet");
+    assert.equal(await overflow(titles.nth(2)), 0, "a typed title is not cut");
+    // Esc 放弃修改:宽度回到原来的标题
+    await titles.nth(0).click();
+    await p.keyboard.type(" 加长加长加长");
+    await p.keyboard.press("Escape");
+    assert.equal(await titles.nth(0).inputValue(), "Magnet");
+    const width = await titles.nth(0).evaluate((e) => e.clientWidth);
+    assert.equal(await overflow(titles.nth(0)), 0);
+    assert.ok(width < 80, `back to the width of Magnet: ${width}`);
+    // 放不下的长标题才缩短;语言和复制按钮还在这一行里
+    const long = titles.nth(3);
+    assert.ok(await overflow(long) > 0, "an 80-character title is shortened");
+    const head = await p.locator("#editor .cb-head").nth(3).boundingBox();
+    for (const part of [".cb-lang", ".copy"]) {
+      const box = await p.locator("#editor .cb-head").nth(3).locator(part).boundingBox();
+      assert.ok(box && box.x + box.width <= head.x + head.width + 1, `${part} stays in the row`);
+    }
+    // 缩短的标题占满这一行剩下的地方:和后面的语言之间只隔着平常的间距
+    const gap = await long.evaluate((e) => {
+      let next = e.nextElementSibling;
+      while (next && !next.getClientRects().length) next = next.nextElementSibling;
+      return next.getBoundingClientRect().left - e.getBoundingClientRect().right;
+    });
+    assert.ok(gap <= 5, `the long title fills the rest of the row: ${gap}`);
+  });
+
+  const SECTIONS = "# 总览\n\n开头\n\n## 甲\n\n甲的内容\n\n### 甲一\n\n甲一的内容\n\n## 乙\n\n乙的内容";
+  ui("headings fold to the next heading of the same or higher level; Markdown is untouched and the fold is remembered", {
+    seed: seed({ "": { 页: SECTIONS, 另一页: "别的" } }),
+  }, async (h) => {
+    const { p } = h;
+    const heading = p.locator("#editor h2", { hasText: "甲" });
+    await heading.hover();
+    const toggle = heading.locator(".hfold-toggle");
+    await until(() => toggle.evaluate((e) => getComputedStyle(e).opacity), "1", "the triangle shows on hover");
+    assert.equal(await toggle.getAttribute("title"), "收起");
+    assert.equal(await p.locator("#editor .hfold-toggle").count(), 4, "headings with text below");
+    // 拖动手柄让开三角:⠿ ▾ 标题
+    const [handle, tri, text] = [await p.locator(".block-handle").boundingBox(), await toggle.boundingBox(), await heading.boundingBox()];
+    assert.ok(handle.x < tri.x && tri.x + tri.width <= text.x + 1, `handle, triangle, text: ${JSON.stringify([handle, tri, text])}`);
+    await toggle.click();
+    assert.deepEqual(await blocks(p), ["总览", "开头", "甲", "~甲的内容", "~甲一", "~甲一的内容", "乙", "乙的内容"]);
+    assert.equal(await heading.locator(".hfold-toggle").getAttribute("title"), "展开");
+    assert.equal(await h.editor(), SECTIONS, "the Markdown is the same");
+    // 收起总览:下面全收起
+    await p.locator("#editor h1").hover();
+    await p.locator("#editor h1 .hfold-toggle").click();
+    assert.deepEqual(await blocks(p), ["总览", "~开头", "~甲", "~甲的内容", "~甲一", "~甲一的内容", "~乙", "~乙的内容"]);
+    await p.locator("#editor h1 .hfold-toggle").click();
+    // 换页回来、重新打开应用:还是收起的
+    await h.tab("另一页").click();
+    await h.tab("页").click();
+    assert.deepEqual(await blocks(p), ["总览", "开头", "甲", "~甲的内容", "~甲一", "~甲一的内容", "乙", "乙的内容"]);
+    await p.reload();
+    await p.waitForSelector("#editor h2");
+    assert.deepEqual(await blocks(p), ["总览", "开头", "甲", "~甲的内容", "~甲一", "~甲一的内容", "乙", "乙的内容"], "remembered");
+    assert.equal(await h.mockFile("", "页"), SECTIONS, "nothing written to the file");
+    // 查找收起的内容:展开
+    await p.locator("#editor .ProseMirror > p").first().click();
+    await p.keyboard.press("Control+f");
+    await p.fill("#find-input", "甲一的");
+    await until(() => blocks(p), ["总览", "开头", "甲", "甲的内容", "甲一", "甲一的内容", "乙", "乙的内容"], "find reveals the section");
+    await p.keyboard.press("Escape");
+    // 标题末尾回车:展开,新的一行在标题下面
+    await heading.hover();
+    await heading.locator(".hfold-toggle").click();
+    await heading.click();
+    await p.keyboard.press("End");
+    await p.keyboard.press("Enter");
+    await p.keyboard.type("新的一行");
+    assert.deepEqual(await blocks(p), ["总览", "开头", "甲", "新的一行", "甲的内容", "甲一", "甲一的内容", "乙", "乙的内容"]);
+    // 设置里关掉:没有三角,也不收起
+    await heading.locator(".hfold-toggle").click();
+    await p.click("#btn-settings");
+    await settingsPage(p, "edit");
+    assert.equal(await p.isChecked("#set-heading-fold"), true, "on by default");
+    await p.uncheck("#set-heading-fold");
+    await p.click("#set-save");
+    await until(() => p.locator("#editor .hfold-toggle").count(), 0, "no triangles");
+    assert.equal((await blocks(p)).some((b) => b.startsWith("~")), false, "everything shows");
+    assert.equal((await h.stored()).settings.heading_fold, false);
+  });
+
+  ui("a folded heading's section is skipped by the handle row search and the outline marks", {
+    seed: { ...seed({ "": { 页: SECTIONS } }), settings: { ...SETTINGS, outline_enabled: true, outline_side: "left" } },
+  }, async (h) => {
+    const { p } = h;
+    const heading = p.locator("#editor h2", { hasText: "甲" });
+    await heading.hover();
+    await heading.locator(".hfold-toggle").click();
+    // 指着「乙」左边的留白:手柄跟着「乙」,不是藏起来的块
+    const next = await p.locator("#editor h2", { hasText: "乙" }).boundingBox();
+    const pm = await p.locator("#editor .ProseMirror").boundingBox();
+    await p.mouse.move(pm.x + 8, next.y + next.height / 2);
+    const handle = await p.locator(".block-handle").boundingBox();
+    assert.ok(Math.abs(handle.y - next.y) < 6, `the handle sits beside 乙: ${handle.y} / ${next.y}`);
+    // 目录短线在左边时,手柄和三角不盖住短线
+    await heading.hover();
+    const marks = await p.locator("#outline .ol-strip").boundingBox();
+    const at = await p.locator(".block-handle").boundingBox();
+    assert.ok(marks.x + marks.width <= at.x + 1, "the handle leaves the outline marks alone");
+  });
+
+  // 标题控件的样子(docs/design/heading-fold.md,方案 B):以正文左边缘为 0 量位置,[左, 右];看不见的是 null
+  const controls = (p, selector) => p.evaluate((selector) => {
+    const block = document.querySelector(selector);
+    const x0 = block.getBoundingClientRect().left;
+    const span = (e) => {
+      if (!e || e.hidden) return null;
+      const r = e.getBoundingClientRect();
+      return [Math.round(r.left - x0), Math.round(r.right - x0)];
+    };
+    const level = document.querySelector(".block-level");
+    return { level: span(level), text: level.hidden ? "" : level.textContent, handle: span(document.querySelector(".block-handle")), tri: span(block.querySelector(":scope > .hfold-toggle")) };
+  }, selector);
+  const gutter = (p) => p.locator("#editor .ProseMirror").evaluate((e) => getComputedStyle(e).paddingLeft);
+  const opacity = (locator) => locator.evaluate((e) => getComputedStyle(e).opacity);
+
+  ui("heading controls: a 66px gutter with 「H1 ⠿ ▾」 on hover, nothing at rest, a faint ▸ on a folded heading; narrow windows drop the level", {
+    seed: seed({ "": { 页: "# 总览\n\n开头的一段\n\n## 甲\n\n甲的内容" } }),
+  }, async (h) => {
+    const { p } = h;
+    const top = p.locator("#editor h1");
+    const tri = top.locator(".hfold-toggle");
+    // 测试的窗口 440 宽(≤ 520):46px,标题行只有手柄和三角
+    assert.equal(await gutter(p), "46px");
+    await top.hover();
+    await until(() => controls(p, "#editor h1"), { level: null, text: "", handle: [-42, -24], tri: [-22, -2] }, "narrow: handle and triangle");
+    await p.setViewportSize({ width: 820, height: 600 });
+    assert.equal(await gutter(p), "66px");
+    await p.mouse.move(400, 590);
+    await top.hover();
+    await until(() => controls(p, "#editor h1"), { level: [-64, -44], text: "H1", handle: [-42, -24], tri: [-22, -2] }, "「H1 ⠿ ▾」 left of the heading");
+    // 竖直方向对齐标题第一行的中线
+    const [box, handle, lineHeight] = [await top.boundingBox(), await p.locator(".block-handle").boundingBox(), await top.evaluate((e) => parseFloat(getComputedStyle(e).lineHeight))];
+    assert.ok(Math.abs(handle.y - (box.y + (lineHeight - 24) / 2)) < 1, `centered on the first line: ${handle.y} / ${box.y} / ${lineHeight}`);
+    await until(() => opacity(tri), "1", "the triangle shows while the heading is hovered");
+    // 普通段落:只有手柄,在 -22 到 -4
+    await p.locator("#editor p", { hasText: "开头" }).hover();
+    await until(() => controls(p, "#editor p"), { level: null, text: "", handle: [-22, -4], tri: null }, "a paragraph only gets the handle");
+    // 二级标题:H2
+    await p.locator("#editor h2").hover();
+    await until(() => controls(p, "#editor h2").then((c) => c.text), "H2", "the level follows the heading");
+    // 平时什么都不显示;收起的标题淡淡地显示 ▸
+    await p.mouse.move(400, 590);
+    await until(() => opacity(tri), "0", "nothing at rest");
+    assert.equal(await p.locator(".block-handle").getAttribute("hidden"), "");
+    await top.hover();
+    await tri.click();
+    assert.equal(await tri.getAttribute("title"), "展开");
+    await p.mouse.move(400, 590);
+    await until(() => opacity(tri), "0.55", "a folded heading keeps a faint triangle");
+    // 指着手柄时标题的三角也在(从标题移到手柄上不会消失)
+    await top.hover();
+    await p.locator(".block-handle").hover();
+    await until(() => opacity(tri), "1", "the triangle stays while pointing at the handle");
+  });
+
+  ui("clicking the 「H1」 label copies the heading and its section as Markdown, folded content included, and keeps the caret", {
+    seed: seed({ "": { 页: "# 总览\n\n开头 **加粗**\n\n## 甲\n\n- 一\n- 二\n\n## 丙\n\n# 下一章\n\n别的" } }),
+  }, async (h) => {
+    const { p } = h;
+    await p.setViewportSize({ width: 820, height: 600 });
+    const label = p.locator(".block-level");
+    const clip = () => p.evaluate(() => navigator.clipboard.readText());
+    // 二级标题:到下一个同级标题为止
+    await p.locator("#editor p", { hasText: "别的" }).click();
+    await p.locator("#editor h2", { hasText: "甲" }).hover();
+    await until(() => label.textContent(), "H2", "the label shows on the heading");
+    assert.equal(await label.getAttribute("title"), "复制这一节");
+    await label.hover();
+    await until(() => label.evaluate((e) => !e.hidden), true, "pointing at the label keeps it");
+    await label.click();
+    await until(clip, "## 甲\n\n- 一\n- 二", "an H2 copies down to the next H2");
+    assert.equal(await p.locator("#toast").textContent(), "已复制这一节");
+    assert.equal(await p.evaluate(() => !!document.activeElement?.closest(".ProseMirror")), true, "the editor keeps focus");
+    // 下面没有内容的标题只复制这一行(带 #)
+    await p.locator("#editor h2", { hasText: "丙" }).hover();
+    await label.click();
+    await until(clip, "## 丙", "an empty section copies the heading line");
+    // 一级标题:收起的也算,到下一个一级标题为止
+    const top = p.locator("#editor h1", { hasText: "总览" });
+    await top.hover();
+    await top.locator(".hfold-toggle").click();
+    await top.hover();
+    await until(() => label.textContent(), "H1", "H1");
+    await label.click();
+    await until(clip, "# 总览\n\n开头 **加粗**\n\n## 甲\n\n- 一\n- 二\n\n## 丙", "an H1 copies its whole folded section");
+    assert.equal(await h.editor(), "# 总览\n\n开头 **加粗**\n\n## 甲\n\n- 一\n- 二\n\n## 丙\n\n# 下一章\n\n别的", "copying changes nothing");
+  });
+
+  ui("heading fold settings: always show the triangle faintly, its color from the shared picker, the level label on or off; blocks off leaves room for the triangle", {
+    seed: { ...seed({ "": { 页: "# 总览\n\n开头\n\n## 甲\n\n甲的内容" } }),
+      settings: { ...SETTINGS, heading_fold_show: "always", heading_fold_color: "#16a34a", heading_level: false } },
+  }, async (h) => {
+    const { p } = h;
+    await p.setViewportSize({ width: 820, height: 600 });
+    const tri = p.locator("#editor h1 .hfold-toggle");
+    await until(() => opacity(tri), "0.45", "always: faint at rest");
+    assert.equal(await tri.evaluate((e) => getComputedStyle(e).color), "rgb(22, 163, 74)", "the chosen color");
+    await p.locator("#editor h1").hover();
+    await until(() => controls(p, "#editor h1"), { level: null, text: "", handle: [-42, -24], tri: [-22, -2] }, "no level label, the handle stays put");
+    // 设置:关掉折叠时三角的两项变灰,「显示标题级别」不跟着
+    await p.click("#btn-settings");
+    await settingsPage(p, "edit");
+    assert.equal(await p.inputValue("#set-heading-fold-show"), "always");
+    assert.equal(await p.isChecked("#set-heading-level"), false);
+    await p.uncheck("#set-heading-fold");
+    const greyed = () => p.$$eval(".hfold-option", (rows) => rows.map((e) => e.classList.contains("off") && e.inert));
+    assert.deepEqual(await greyed(), [true, true], "the triangle's two options are greyed and can't be used");
+    assert.equal(await p.locator("#set-heading-level").evaluate((e) => !e.closest("[inert]") && !e.disabled), true, "the level label doesn't depend on folding");
+    await p.check("#set-heading-fold");
+    assert.deepEqual(await greyed(), [false, false]);
+    // 换成悬停时显示、跟随文字灰、显示级别
+    await p.selectOption("#set-heading-fold-show", "hover");
+    await p.click('#set-heading-fold-color button[data-color=""]');
+    await p.check("#set-heading-level");
+    await p.click("#set-save");
+    await p.mouse.move(400, 590);
+    await until(() => opacity(tri), "0", "hover: nothing at rest");
+    const muted = await p.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--muted").trim());
+    assert.equal(await tri.evaluate((e) => getComputedStyle(e).color), await p.evaluate((c) => {
+      const probe = document.createElement("i");
+      probe.style.color = c;
+      document.body.append(probe);
+      const rgb = getComputedStyle(probe).color;
+      probe.remove();
+      return rgb;
+    }, muted), "back to the muted gray");
+    await p.locator("#editor h1").hover();
+    await until(() => controls(p, "#editor h1").then((c) => c.text), "H1", "the level label is back");
+    const saved = (await h.stored()).settings;
+    assert.deepEqual([saved.heading_fold_show, saved.heading_fold_color, saved.heading_level], ["hover", "", true]);
+    // 渐变色:三角用 SVG 渐变填充
+    await p.click("#btn-settings");
+    await settingsPage(p, "edit");
+    await showKind(p, "#set-heading-fold-color + .shared-colors", "gradient");
+    await p.locator("#set-heading-fold-color + .shared-colors .uc-preset:visible").first().click();
+    await p.click("#set-save");
+    await until(() => p.evaluate(() => document.querySelectorAll("#hfold-grad stop").length >= 2), true, "an SVG gradient for the triangle");
+    assert.match((await h.stored()).settings.heading_fold_color, /^linear-gradient\(/);
+    await p.mouse.move(400, 590);
+    assert.equal(await tri.locator("path").evaluate((e) => getComputedStyle(e).fill), 'url("#hfold-grad")');
+    // 关掉块管理:左边只留三角的地方;折叠也关掉才是 14px
+    await p.click("#btn-settings");
+    await settingsPage(p, "edit");
+    await p.uncheck("#set-block-enabled");
+    await p.click("#set-save");
+    await until(() => gutter(p), "30px", "blocks off, fold on");
+    await p.click("#btn-settings");
+    await settingsPage(p, "edit");
+    await p.uncheck("#set-heading-fold");
+    await p.click("#set-save");
+    await until(() => gutter(p), "14px", "blocks and fold off");
+  });
+
+  // 默认的设置(点下面补空行是打开的)
+  const { click_below_fill: _, ...DEFAULTS } = SETTINGS;
+  ui("clicking below the text adds blank lines down to the click and puts the caret there; untouched lines go away", {
+    seed: { ...seed({ "": { 页: "第一段\n\n最后一段" } }), settings: DEFAULTS },
+  }, async (h) => {
+    const { p } = h;
+    const last = await p.locator("#editor .ProseMirror > p").last().boundingBox();
+    const step = await p.locator("#editor .ProseMirror > p").last().evaluate((e) => {
+      const s = getComputedStyle(e);
+      return parseFloat(s.lineHeight) + Math.max(parseFloat(s.marginTop), parseFloat(s.marginBottom));
+    });
+    // 往下第三行
+    const y = last.y + last.height + step * 2.5;
+    await p.mouse.click(last.x + 50, y);
+    assert.deepEqual(await blocks(p), ["第一段", "最后一段", "", "", ""]);
+    const line = await p.locator("#editor .ProseMirror > p").last().boundingBox();
+    assert.ok(y >= line.y - step / 2 && y <= line.y + line.height + step / 2, `the new line is where the click was: ${y} / ${line.y}`);
+    assert.equal(await h.editorFocused(), true);
+    assert.equal(await h.mockFile("", "页"), "第一段\n\n最后一段", "nothing saved before typing");
+    await p.keyboard.type("末尾");
+    await until(() => h.mockFile("", "页"), "第一段\n\n最后一段\n\n<br />\n\n<br />\n\n末尾", "typed text is saved with the blank lines");
+    // 撤销打的字,点回上面:补的空行去掉,文件回到原样
+    await p.keyboard.press("Control+z");
+    await p.locator("#editor .ProseMirror > p").first().click();
+    // 编辑器在 selectionchange 里才读到点出来的光标
+    await until(() => blocks(p), ["第一段", "最后一段"], "the blank lines go away");
+    await until(() => h.mockFile("", "页"), "第一段\n\n最后一段", "the file is back as it was");
+    // 点得很远(往下滚了 1500px):最多补 30 行;没打字就点回去,也去掉
+    const scroll = (height, top) => p.evaluate(([height, top]) => {
+      document.querySelector("#editor .ProseMirror").style.minHeight = height;
+      document.querySelector("#editor").scrollTop = top;
+    }, [height, top]);
+    await scroll("4000px", 1500);
+    const area = await p.locator("#editor").boundingBox();
+    await p.mouse.click(last.x + 50, area.y + area.height / 2);
+    assert.equal((await blocks(p)).length - 2, 30, "at most 30 lines");
+    await p.locator("#editor .ProseMirror > p").first().click();
+    await until(() => blocks(p), ["第一段", "最后一段"], "untouched lines go away");
+    await scroll("", 0);
+    // 紧贴着最后一行点:新的一行
+    await p.mouse.click(last.x + 50, last.y + last.height + 2);
+    await p.keyboard.type("X");
+    assert.deepEqual(await blocks(p), ["第一段", "最后一段", "X"]);
+    await until(() => h.mockFile("", "页"), "第一段\n\n最后一段\n\nX", "saved");
+  });
+
+  ui("clicking below reuses blank lines at the end, unfolds a folded last section, and is off in the settings", {
+    seed: { ...seed({ "": { 页: "正文\n\n<br />\n\n<br />", 收起: "## 最后\n\n藏着的" } }), settings: DEFAULTS },
+  }, async (h) => {
+    const { p } = h;
+    assert.deepEqual(await blocks(p), ["正文", "", ""]);
+    const first = await p.locator("#editor .ProseMirror > p").nth(1).boundingBox();
+    await p.mouse.click(first.x + 30, first.y + first.height + 2);
+    await p.keyboard.type("第二行");
+    assert.deepEqual(await blocks(p), ["正文", "", "第二行"], "the blank line already there is used");
+    // 最后一节收起时点下面:展开,在最后补一行
+    await h.tab("收起").click();
+    const heading = p.locator("#editor h2");
+    await heading.hover();
+    await heading.locator(".hfold-toggle").click();
+    const box = await heading.boundingBox();
+    await p.mouse.click(box.x + 30, box.y + box.height + 60);
+    await p.keyboard.type("加在后面");
+    assert.deepEqual(await blocks(p), ["最后", "藏着的", "加在后面"]);
+    // 设置里关掉:点下面只是把光标放到最后
+    await p.click("#btn-settings");
+    await settingsPage(p, "edit");
+    assert.equal(await p.isChecked("#set-click-below"), true, "on by default");
+    await p.uncheck("#set-click-below");
+    await p.click("#set-save");
+    const end = await p.locator("#editor .ProseMirror > p").last().boundingBox();
+    await p.mouse.click(end.x + 30, end.y + end.height + 80);
+    await p.keyboard.type("!");
+    assert.deepEqual(await blocks(p), ["最后", "藏着的", "加在后面!"]);
+    assert.equal((await h.stored()).settings.click_below_fill, false);
+  });
+
+  // ---------- 打「/」快速插入 ----------
+  const slashIds = (p) => p.locator(".slash-menu:not([hidden]) [data-slash]").evaluateAll((els) => els.map((e) => e.dataset.slash));
+  const slashOpen = (p) => p.locator(".slash-menu").isVisible();
+  const slashActive = (p) => p.$eval(".slash-menu", (m) => (m.hidden ? null : m.querySelector(".active")?.dataset.slash ?? null));
+  // 光标放到某一段末尾,另起一行
+  const newLineAfter = async (p, text) => {
+    await p.locator("#editor .ProseMirror > *", { hasText: text }).first().click();
+    await p.keyboard.press("End");
+    await p.keyboard.press("Enter");
+  };
+
+  ui("typing / opens the quick insert menu: common formats, 基础 and 功能块; typing filters by shortcut, pinyin or name; Enter or a click picks", {
+    seed: seed({ "": { 页: "第一段" } }),
+  }, async (h) => {
+    const { p } = h;
+    await newLineAfter(p, "第一段");
+    await p.keyboard.type("/");
+    await until(() => slashOpen(p), true, "the menu opens");
+    assert.deepEqual(await slashIds(p), ["text", "h1", "h2", "h3", "h4", "h5", "h6", "list", "ol", "task", "link", "code",
+      "image", "table", "file", "hr", "codeblock", "fold", "quote", "copytext", "page"]);
+    assert.deepEqual(await p.locator(".slash-menu .sm-title").allTextContents(), ["基础", "功能块"], "no recent items yet");
+    assert.equal(await p.locator(".slash-menu .sm-key").first().textContent(), "/dmk");
+    assert.equal(await p.locator(".slash-menu .active").count(), 0, "nothing is picked before typing");
+    // 简写(拼音首字母):/dmk 是代码块,第一个结果就是选中的
+    await p.keyboard.type("dmk");
+    await until(() => slashIds(p), ["codeblock"], "/dmk");
+    assert.equal(await p.locator(".slash-menu .sm-title").textContent(), "搜索结果");
+    assert.equal(await slashActive(p), "codeblock");
+    await p.keyboard.press("Enter");
+    await until(() => slashOpen(p), false, "closed after picking");
+    await p.keyboard.type("let a = 1");
+    await until(() => h.editor(), "第一段\n\n```\nlet a = 1\n```", "the empty line became a code block, the typed / text is gone");
+    // 中文后面的 / 也弹;格式类换的是这一段,文字留着
+    await p.locator("#editor p").click();
+    await p.keyboard.press("End");
+    await p.keyboard.type("/bt2");
+    await until(() => slashActive(p), "h2", "/bt2");
+    await p.keyboard.press("Enter");
+    await until(() => h.editor(), "## 第一段\n\n```\nlet a = 1\n```", "the paragraph became an H2");
+    // 名字、英文也能找;找不到就不显示,回车照常换行
+    await p.keyboard.type("/表格");
+    await until(() => slashIds(p), ["table"], "by name");
+    await p.keyboard.press("Backspace");
+    await p.keyboard.press("Backspace");
+    await p.keyboard.type("quote");
+    await until(() => slashIds(p), ["quote"], "by an English word");
+    await p.keyboard.type("x");
+    await until(() => slashOpen(p), false, "no match, no menu");
+    await p.keyboard.press("Enter");
+    assert.deepEqual((await blocks(p)).slice(0, 2), ["第一段/quotex", ""]);
+    // 英文、数字后面的 / 不弹(a/b、1/2)
+    await p.keyboard.type("a/b 1/2");
+    assert.equal(await slashOpen(p), false);
+    // 点一下也行:插入类的块,这一段不空就放在后面
+    await p.keyboard.press("Enter");
+    await p.keyboard.type("看这里/");
+    await until(() => slashOpen(p), true, "after Chinese text");
+    await p.click('.slash-menu [data-slash="hr"]');
+    await until(() => blocks(p).then((b) => b.slice(0, 5)), ["第一段/quotex", "a/b 1/2", "看这里", "", ""], "a divider after the line");
+    assert.equal(await p.locator("#editor .ProseMirror > hr").count(), 1);
+    assert.equal(await h.editorFocused(), true, "the editor keeps the focus");
+  });
+
+  ui("quick insert: recent items on top, arrow keys move like a grid, Esc closes it for this /, the setting turns it off", {
+    seed: seed({ "": { 页: "开头" } }),
+  }, async (h) => {
+    const { p } = h;
+    // 折叠块:光标在里面那一段
+    await newLineAfter(p, "开头");
+    await p.keyboard.type("/zdk");
+    await until(() => slashIds(p), ["fold"], "/zdk");
+    await p.keyboard.press("Enter");
+    await p.keyboard.type("折叠里的字");
+    await until(() => h.editor(), "开头\n\n> [!fold]+ 折叠块\n>\n> 折叠里的字", "a fold block with the caret inside");
+    await newLineAfter(p, "开头");
+    await p.keyboard.type("/fzwb");
+    await until(() => slashIds(p), ["copytext"], "/fzwb");
+    await p.keyboard.press("Enter");
+    await until(() => h.editor(), "开头\n\n```copy\n```\n\n> [!fold]+ 折叠块\n>\n> 折叠里的字", "an empty copy block");
+    // 最近用过的在最上面,新的在前;中文输入法下空行开头打「、」也弹
+    await newLineAfter(p, "开头");
+    await p.keyboard.type("、");
+    await until(() => slashOpen(p), true, "、 at the start of an empty line opens it too");
+    assert.deepEqual((await slashIds(p)).slice(0, 3), ["copytext", "fold", "text"]);
+    assert.equal(await p.locator(".slash-menu .sm-title").first().textContent(), "最近使用");
+    // 上下键按格子走:最近使用 → 正文 → 下一排同一列;左右键在格子里挑;到头了绕到另一头
+    await p.keyboard.press("ArrowDown");
+    assert.equal(await slashActive(p), "copytext");
+    await p.keyboard.press("ArrowDown");
+    assert.equal(await slashActive(p), "text");
+    await p.keyboard.press("ArrowRight");
+    assert.equal(await slashActive(p), "h1");
+    await p.keyboard.press("ArrowDown");
+    assert.equal(await slashActive(p), "list", "the next row, same column");
+    await p.keyboard.press("ArrowLeft");
+    assert.equal(await slashActive(p), "h6");
+    await p.keyboard.press("ArrowUp");
+    assert.equal(await slashActive(p), "text");
+    await p.keyboard.press("ArrowUp");
+    await p.keyboard.press("ArrowUp");
+    assert.equal(await slashActive(p), "page", "past the top wraps to the bottom");
+    // Esc:关掉,接着打字也不再弹,回车照常换行
+    await p.keyboard.press("Escape");
+    assert.equal(await slashOpen(p), false);
+    await p.keyboard.type("zdk");
+    assert.equal(await slashOpen(p), false, "stays closed for this 、");
+    await p.keyboard.press("Enter");
+    assert.equal((await blocks(p))[1], "、zdk");
+    // 光标放到已有的 / 后面不弹,只有刚打的才弹
+    await p.keyboard.type("中/");
+    await until(() => slashOpen(p), true);
+    await p.keyboard.press("Escape");
+    await p.keyboard.press("ArrowLeft");
+    await p.keyboard.press("ArrowRight");
+    assert.equal(await slashOpen(p), false, "moving back after an old / doesn't open it");
+    // 设置里关掉
+    await p.click("#btn-settings");
+    await settingsPage(p, "edit");
+    assert.equal(await p.isChecked("#set-slash-menu"), true, "on by default");
+    await p.uncheck("#set-slash-menu");
+    await p.click("#set-save");
+    await newLineAfter(p, "开头");
+    await p.keyboard.type("/");
+    await p.waitForTimeout(150);
+    assert.equal(await slashOpen(p), false, "off");
+    assert.equal((await h.stored()).settings.slash_menu, false);
+  });
+
+  ui("quick insert: lists, tasks and quotes use the format bar's commands, links and inline code ask for the text, images come from a file", {
+    seed: seed({ "": { 页: "开头" } }),
+  }, async (h) => {
+    const { p } = h;
+    const pickKey = async (key, id) => {
+      await p.keyboard.type("/" + key);
+      await until(() => slashActive(p), id, key);
+      await p.keyboard.press("Enter");
+    };
+    await newLineAfter(p, "开头");
+    await pickKey("rw", "task");
+    await p.keyboard.type("买菜");
+    await until(() => h.editor(), "开头\n\n- [ ] 买菜", "a task");
+    // 已经是任务了:再选任务不会取消
+    await pickKey("todo", "task");
+    await until(() => h.editor(), "开头\n\n- [ ] 买菜", "still a task");
+    await p.keyboard.press("Enter");
+    await p.keyboard.press("Enter");
+    await pickKey("yy", "quote");
+    await p.keyboard.type("名言");
+    await until(() => h.editor(), "开头\n\n- [ ] 买菜\n\n> 名言", "a quote");
+    await p.keyboard.press("Enter");
+    await p.keyboard.press("Enter");
+    // 链接:问地址,插进网址本身;输入框拿到焦点
+    await pickKey("lj", "link");
+    await p.waitForSelector("#dialog:not([hidden])");
+    assert.equal(await p.inputValue("#dialog-input"), "https://");
+    assert.equal(await p.evaluate(() => document.activeElement?.id), "dialog-input", "the dialog gets the focus");
+    await p.fill("#dialog-input", "https://example.com");
+    await p.click("#dialog-ok");
+    // 行内代码:问代码(网址后面直接打 / 不弹,先空一格)
+    await p.keyboard.type(" ");
+    await pickKey("hndm", "code");
+    await p.waitForSelector("#dialog:not([hidden])");
+    await p.fill("#dialog-input", "npm i");
+    await p.click("#dialog-ok");
+    await until(() => h.editor(), "开头\n\n- [ ] 买菜\n\n> 名言\n\n<https://example.com> `npm i`", "a link and inline code");
+    // 图片:选这台电脑上的文件,和粘贴的图片一样存进 assets
+    await p.keyboard.press("Enter");
+    const chooser = p.waitForEvent("filechooser");
+    await pickKey("tp", "image");
+    await (await chooser).setFiles({ name: "截图.png", mimeType: "image/png", buffer: Buffer.from(PNG, "base64") });
+    await until(() => h.editor().then((md) => md.split("\n\n").at(-1)), "![截图](assets/img-20261016-101500.png)", "the image is inserted");
+    // 设置里关了粘贴图片、拖进文件存附件:菜单里也没有图片、附件
+    await p.click("#btn-settings");
+    await settingsPage(p, "edit");
+    await p.uncheck("#set-image-paste");
+    await p.uncheck("#set-attachment-drop");
+    await p.click("#set-save");
+    await newLineAfter(p, "开头");
+    await p.keyboard.type("/");
+    await until(() => slashOpen(p), true);
+    const ids = await slashIds(p);
+    assert.ok(ids.includes("table") && !ids.includes("image") && !ids.includes("file"), ids.join());
   });
 });

@@ -21,6 +21,8 @@ import { bindBacklinks } from "./backlinkpanel.js";
 import { upgradeColorLibrary, refreshSharedColors } from "./sharedcolors.js";
 import { createEditor, editorDebug, insertText, toggleTask, markLocalPathMissing } from "./editor.js";
 import { setLinkPrompt, setTaskCommand } from "./toolbar.js";
+import { setSlashHost } from "./slashmenu.js";
+import { pickFiles } from "./images.js";
 import { formatDate } from "./datetime.js";
 import { initMini, bindMiniMain, closeMini, capturing } from "./mini.js";
 import { bindUpdate } from "./update.js";
@@ -37,8 +39,18 @@ import { bindFullscreen, inFullscreen, setFullscreen } from "./fullscreen.js";
 async function init() {
   setLinkPrompt(() => askText("链接地址", "https://"));
   setTaskCommand(toggleTask);
+  // 「/」菜单的图片、附件:设置里关了粘贴图片、拖进文件存附件的,菜单里也不列
+  setSlashHost({
+    can: (kind) => (kind === "image" ? state.settings?.image_paste : state.settings?.attachment_drop) !== false,
+    pick: (kind, view) => pickFiles(view, kind),
+  });
   await createEditor({
     // 编辑区里没选中文字时按 Ctrl+B:设成 Ctrl+B 的命令(默认是笔记本列表);没有就照常(接着打的字是粗体)
+    // 收起的标题记在哪个名字下(见 headingfold.js):笔记本和页面名
+    pageKey: (n) => {
+      const book = state.books.find((b) => b.notes.includes(n));
+      return book ? JSON.stringify([book.name, n.name]) : null;
+    },
     onChange: markDirty, openLink, emptyBold: (e) => {
       const cmd = commandOf(e, state.settings);
       if (cmd) runCommand(cmd, e);

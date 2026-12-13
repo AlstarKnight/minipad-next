@@ -1264,6 +1264,30 @@ test("Android local path option stays optional and changing appearance keeps edi
   } finally { await context.close(); }
 });
 
+test("0.5.10: blank lines (written as <br /> lines, also in quotes and lists) open in the rich editor and save back unchanged; <br /> in a table cell still uses the source", async () => {
+  const { context, page, errors } = await open();
+  try {
+    const content = "第一段\n\n<br />\n\n<br />\n\n> 引用\n>\n> <br />\n>\n> 下一段\n\n- 一项\n- <br />\n- [ ] <br />\n\n1. 一\n2. <br />\n\n末尾";
+    await page.evaluate((content) => window.__mobileTest.disk[0].notes.push(
+      { name: "空行", content, unreadable: false },
+      { name: "表格", content: "| a | b |\n| - | - |\n| <br /> | x |", unreadable: false },
+    ), content);
+    await page.click("#refresh");
+    await chooseNote(page, "空行");
+    await page.locator(".ProseMirror p").filter({ hasText: "末尾" }).waitFor();
+    assert.equal(await page.locator("#source").isHidden(), true, "blank lines are not HTML");
+    await page.locator(".ProseMirror p").filter({ hasText: "末尾" }).click();
+    await page.keyboard.press("End");
+    await page.keyboard.type("!");
+    await page.waitForFunction(() => window.__mobileTest.disk[0].notes.find((n) => n.name === "空行").content.endsWith("末尾!"));
+    assert.equal(await page.evaluate(() => window.__mobileTest.disk[0].notes.find((n) => n.name === "空行").content), content + "!");
+    // 表格格子里的 <br /> 编辑器留不住,还是用源码
+    await chooseNote(page, "表格");
+    await page.locator("#source").waitFor({ state: "visible" });
+    assert.deepEqual(errors, []);
+  } finally { await context.close(); }
+});
+
 test("a literal \\<a href> typed as text stays in the rich editor, an unescaped one still uses the source", async () => {
   const { context, page, errors } = await open();
   try {
@@ -3105,6 +3129,161 @@ test("template new page: long-press 新建页面 lists the 模板 notebook, fill
     assert.equal(await page.locator("#ctx").isVisible(), false);
     const saved2 = await page.evaluate(() => JSON.parse(localStorage.getItem("minipad-mobile-look")));
     assert.deepEqual([saved2.templates, saved2.template_book], [false, "我的模板"]);
+    assert.deepEqual(errors, []);
+  } finally { await context.close(); }
+});
+
+// ---- 0.5.10:标题折叠、点正文下面的空白处 ----
+const HEADINGS = "## 甲\n\n甲的内容\n\n### 甲一\n\n甲一的内容\n\n## 乙\n\n乙的内容";
+const blocks = (page) => page.$$eval("#editor .ProseMirror > *", (els) => els.map((e) => (e.getClientRects().length ? "" : "~") + e.textContent));
+
+test("0.5.10: headings fold on the phone to the next heading of the same level; the file is untouched and the fold is remembered", async () => {
+  const { context, page, errors } = await open({ look: CLEAN });
+  try {
+    await page.evaluate((md) => { window.__mobileTest.disk[0].notes[1].content = md; }, HEADINGS);
+    await openPage(page, "二");
+    await page.locator(".ProseMirror h2").first().waitFor();
+    assert.equal(await page.locator("#editor .hfold-toggle").count(), 3, "every heading with text below gets a triangle");
+    const toggle = page.locator("#editor h2 .hfold-toggle").first();
+    assert.equal(await toggle.getAttribute("title"), "收起");
+    const [t, h] = [await toggle.boundingBox(), await page.locator(".ProseMirror h2").first().boundingBox()];
+    assert.ok(t.x + t.width <= h.x + 1 && t.x >= 0, `the triangle sits in the margin left of the heading: ${JSON.stringify([t, h])}`);
+    await toggle.click();
+    assert.deepEqual(await blocks(page), ["甲", "~甲的内容", "~甲一", "~甲一的内容", "乙", "乙的内容"]);
+    assert.equal(await page.locator("#editor h2 .hfold-toggle").first().getAttribute("title"), "展开");
+    assert.equal(await page.evaluate(() => window.__mobileTest.disk[0].notes[1].content), HEADINGS, "folding writes nothing");
+    await openPage(page, "一");
+    await openPage(page, "二");
+    await page.locator(".ProseMirror h2").first().waitFor();
+    assert.deepEqual(await blocks(page), ["甲", "~甲的内容", "~甲一", "~甲一的内容", "乙", "乙的内容"], "reopened folded");
+    // 目录跳到收起的小节:展开
+    await page.click("#open-outline");
+    await page.locator("#outline-list button", { hasText: "甲一" }).click();
+    assert.deepEqual(await blocks(page), ["甲", "甲的内容", "甲一", "甲一的内容", "乙", "乙的内容"]);
+    // 设置里关掉:没有三角
+    await page.click("#open-drawer");
+    await page.click("#drawer-open-settings");
+    assert.equal(await page.locator("#look-heading-fold").isChecked(), true, "on by default");
+    await page.locator("#look-heading-fold").uncheck();
+    await page.click("#close-settings");
+    assert.equal(await page.locator("#editor .hfold-toggle").count(), 0);
+    assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem("minipad-mobile-look")).heading_fold), false);
+    assert.deepEqual(errors, []);
+  } finally { await context.close(); }
+});
+
+test("0.5.10: the phone's fold triangle sits faintly in the page margin with a 32px tap area; its color comes from the settings", async () => {
+  const { context, page, errors } = await open({ look: CLEAN });
+  try {
+    await page.evaluate((md) => { window.__mobileTest.disk[0].notes[1].content = md; }, HEADINGS);
+    await openPage(page, "二");
+    const toggle = page.locator("#editor h2 .hfold-toggle").first();
+    await toggle.waitFor();
+    // 以标题文字左边缘为 0:盒子 -19 到 -1,点的地方 32×32,右边不超过文字
+    const geo = await page.evaluate(() => {
+      const h = document.querySelector("#editor h2");
+      const t = h.querySelector(".hfold-toggle");
+      const x0 = h.getBoundingClientRect().left;
+      const b = t.getBoundingClientRect();
+      const tap = getComputedStyle(t, "::before");
+      return { box: [Math.round(b.left - x0), Math.round(b.right - x0), Math.round(b.height)], tap: [tap.width, tap.height],
+        tapRight: Math.round(b.right - x0 - parseFloat(tap.right)), pad: getComputedStyle(document.querySelector("#editor .ProseMirror")).paddingLeft };
+    });
+    assert.deepEqual(geo, { box: [-19, -1, 28], tap: ["32px", "32px"], tapRight: 0, pad: "30px" }, "the page margin stays as it was");
+    assert.equal(await toggle.evaluate((e) => getComputedStyle(e).opacity), "0.45");
+    assert.equal(await page.locator(".block-level").isVisible(), false, "no level label on the phone");
+    await toggle.click();
+    await page.waitForFunction(() => getComputedStyle(document.querySelector("#editor h2 .hfold-toggle")).opacity === "0.7");
+    // 设置:三角颜色(第一个色块是跟随文字灰),关掉折叠时变灰
+    await page.click("#open-drawer");
+    await page.click("#drawer-open-settings");
+    assert.equal(await page.locator("#look-heading-fold-color button").first().getAttribute("aria-checked"), "true");
+    await page.locator(".hfold-option .shared-colors .uc-preset:visible").first().click();
+    const color = await page.evaluate(() => JSON.parse(localStorage.getItem("minipad-mobile-look")).heading_fold_color);
+    assert.match(color, /^#[0-9a-f]{6}$/);
+    assert.equal(await page.evaluate(() => document.documentElement.style.getPropertyValue("--hfold-color")), color);
+    await page.locator("#look-heading-fold").uncheck();
+    assert.equal(await page.locator(".hfold-option").evaluate((e) => e.classList.contains("off") && e.inert), true, "greyed and can't be used");
+    await page.locator("#look-heading-fold").check();
+    await page.locator("#look-heading-fold-color button").first().click();
+    assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem("minipad-mobile-look")).heading_fold_color), "");
+    assert.equal(await page.evaluate(() => document.documentElement.style.getPropertyValue("--hfold-color")), "");
+    assert.deepEqual(errors, []);
+  } finally { await context.close(); }
+});
+
+test("0.5.10: typing / on the phone opens the quick insert menu on screen; images come from the image picker, no attachments; the setting turns it off", async () => {
+  const { context, page, errors } = await open({ look: CLEAN });
+  try {
+    const menu = page.locator(".slash-menu");
+    const ids = () => menu.locator("[data-slash]").evaluateAll((els) => els.map((e) => e.dataset.slash));
+    await page.locator(".ProseMirror p").last().click();
+    await page.keyboard.press("End");
+    await page.keyboard.press("Enter");
+    await page.keyboard.type("/");
+    await menu.waitFor();
+    const list = await ids();
+    assert.ok(list.includes("image") && list.includes("codeblock") && !list.includes("file"), list.join());
+    const box = await menu.boundingBox();
+    assert.ok(box.x >= 0 && box.x + box.width <= 390 && box.y >= 0 && box.y + box.height <= 740, `on screen: ${JSON.stringify(box)}`);
+    // 打字筛,点一下选
+    await page.keyboard.type("zdk");
+    await page.waitForFunction(() => document.querySelectorAll(".slash-menu [data-slash]").length === 1);
+    await menu.locator('[data-slash="fold"]').click();
+    await page.keyboard.type("里面");
+    await page.waitForFunction(() => window.__mobileTest.disk[0].notes[0].content.endsWith("> [!fold]+ 折叠块\n>\n> 里面"));
+    // 图片:和底栏「＋ 图片」一样选文件
+    const picked = page.waitForEvent("filechooser");
+    await page.locator(".ProseMirror p", { hasText: "第一段" }).click();
+    await page.keyboard.press("End");
+    await page.keyboard.type("/tp");
+    await page.waitForFunction(() => document.querySelector(".slash-menu .active")?.dataset.slash === "image");
+    await page.keyboard.press("Enter");
+    await (await picked).setFiles({ name: "pic.png", mimeType: "image/png", buffer: TINY_PNG });
+    await page.waitForFunction(() => window.__mobileTest.disk[0].notes[0].content.includes("第一段![pic](assets/test.png)"));
+    // 设置里关掉
+    await page.click("#open-drawer");
+    await page.click("#drawer-open-settings");
+    assert.equal(await page.locator("#look-slash-menu").isChecked(), true, "on by default");
+    await page.locator("#look-slash-menu").uncheck();
+    await page.click("#close-settings");
+    await page.locator(".ProseMirror p", { hasText: "第一段" }).click();
+    await page.keyboard.press("End");
+    await page.keyboard.type(" /");
+    await page.waitForTimeout(150);
+    assert.equal(await menu.isVisible(), false, "off");
+    assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem("minipad-mobile-look")).slash_menu), false);
+    assert.deepEqual(errors, []);
+  } finally { await context.close(); }
+});
+
+test("0.5.10: tapping below the text while editing adds blank lines down to the tap and puts the caret there; reading does nothing", async () => {
+  const { context, page, errors } = await open();
+  try {
+    const last = await page.locator(".ProseMirror p").last().boundingBox();
+    await page.mouse.click(last.x + 40, last.y + last.height + 100);
+    const added = (await blocks(page)).length - 2;
+    assert.ok(added >= 2 && added <= 4, `about two lines further down: ${await blocks(page)}`);
+    const caret = await page.evaluate(() => getSelection().anchorNode?.parentElement?.closest?.("p") ?? getSelection().anchorNode);
+    assert.ok(caret, "the caret is in a paragraph");
+    const box = await page.locator(".ProseMirror p").last().boundingBox();
+    assert.ok(Math.abs(box.y + box.height / 2 - (last.y + last.height + 100)) < 30, "the caret line is where the tap was");
+    await page.keyboard.type("末尾");
+    await page.waitForFunction(() => window.__mobileTest.disk[0].notes[0].content.endsWith("末尾"));
+    const saved = await page.evaluate(() => window.__mobileTest.disk[0].notes[0].content);
+    assert.match(saved, /^# 标题\n\n第一段\n\n(<br \/>\n\n)+末尾$/);
+    // 空行写成的 <br /> 不是 HTML:换到别的页面再回来,还是正常的编辑器,不变成源码模式
+    await chooseNote(page, "二");
+    await chooseNote(page, "一");
+    await page.locator(".ProseMirror p").filter({ hasText: "末尾" }).waitFor();
+    assert.equal(await page.locator("#source").isHidden(), true, "blank lines are not HTML");
+    assert.equal((await blocks(page)).length, added + 2, "the blank lines are still there");
+    // 阅读模式里点:什么也不加
+    await page.click("#mode");
+    const before = await blocks(page);
+    const end = await page.locator(".ProseMirror p").last().boundingBox();
+    await page.mouse.click(end.x + 40, end.y + end.height + 120);
+    assert.deepEqual(await blocks(page), before);
     assert.deepEqual(errors, []);
   } finally { await context.close(); }
 });

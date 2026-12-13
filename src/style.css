@@ -379,7 +379,7 @@ html[data-find-pos="bottom"] #status { order: 2; }
 #main[data-ol-side="left"] #outline { left: 4px; }
 #main[data-outline="hover"][data-ol-side="right"] #editor .ProseMirror { padding-right: 30px; }
 /* 左边要同时放下目录短线和块手柄，手柄不能盖住正文开头 */
-#main[data-outline="hover"][data-ol-side="left"] #editor .ProseMirror { padding-left: 56px; }
+#main[data-outline="hover"][data-ol-side="left"] #editor .ProseMirror { padding-left: 84px; }
 .ol-strip {
   display: flex;
   flex-direction: column;
@@ -563,7 +563,8 @@ html[data-find-pos="bottom"] #status { order: 2; }
 #editor .milkdown { min-height: 100%; display: flex; flex-direction: column; }
 #editor .ProseMirror {
   flex: 1;
-  padding: 10px 14px 24px 38px;
+  /* 左边距放得下标题行的「H1 ⠿ ▾」(见下面 .block-handle 和 docs/design/heading-fold.md) */
+  padding: 10px 14px 24px 66px;
   outline: none;
   color: var(--text);
   font-family: var(--sans);
@@ -572,23 +573,41 @@ html[data-find-pos="bottom"] #status { order: 2; }
   white-space: pre-wrap;
   caret-color: var(--text);
 }
-/* 拖动手柄始终位于正文左侧，不参与 Markdown 文档内容。 */
+/* 拖动手柄始终位于正文左侧，不参与 Markdown 文档内容。平时不显示，指着块时淡入；
+   中性灰、没有底色，指着手柄才加深，拖动时才用强调色(0.5.10,见 docs/design/heading-fold.md) */
 .block-handle {
   position: absolute; z-index: 6; display: flex; align-items: center; justify-content: center;
-  width: 24px; height: 25px; padding: 0; border-radius: 5px;
-  color: var(--muted); background: var(--panel); cursor: grab;
-  font-size: 20px; line-height: 1; user-select: none;
+  width: 18px; height: 24px; padding: 0; border-radius: 5px;
+  color: var(--muted); background: none; cursor: grab; user-select: none;
+  transition: opacity 0.12s, visibility 0s, color 0.12s, background-color 0.12s;
 }
-.block-handle:hover, .block-handle:focus { color: var(--accent); background: var(--accent-soft); }
-.block-handle:active { cursor: grabbing; }
+.block-handle svg { width: 8px; height: 14px; fill: currentColor; stroke: none; }
+.block-handle:hover, .block-handle:focus-visible { color: var(--text); background: color-mix(in srgb, var(--text) 10%, transparent); }
+.block-handle:active { cursor: grabbing; background: color-mix(in srgb, var(--text) 16%, transparent); }
+.block-handle.dragging { color: var(--accent); background: var(--accent-soft); }
+/* 标题行手柄左边的级别标签(H1…H6):点一下复制这一节,指着时和手柄一样加深 */
+.block-level {
+  position: absolute; z-index: 6; width: 20px; height: 24px; padding: 0; border-radius: 5px;
+  font: 11px/24px var(--mono); text-align: center; color: var(--faint, var(--muted)); background: none;
+  user-select: none; transition: opacity 0.12s, visibility 0s, color 0.12s, background-color 0.12s;
+}
+.block-level:hover, .block-level:focus-visible { color: var(--text); background: color-mix(in srgb, var(--text) 10%, transparent); }
+.block-level:active { background: color-mix(in srgb, var(--text) 16%, transparent); }
 .block-drop-line { position: absolute; z-index: 5; height: 2px; border-radius: 2px; background: var(--accent); pointer-events: none; }
-.block-handle[hidden], .block-drop-line[hidden] { display: none; }
-/* 关闭块管理时恢复原有的正文边距和原生右键行为。 */
-#main[data-blocks="off"] #editor .ProseMirror { padding-left: 14px; }
-#main[data-blocks="off"] .block-handle, #main[data-blocks="off"] .block-drop-line { display: none !important; }
-#main[data-blocks="off"][data-outline="hover"][data-ol-side="left"] #editor .ProseMirror { padding-left: 30px; }
+/* 手柄和级别标签消失时淡出,淡出的时候已经点不到了 */
+.block-handle[hidden], .block-level[hidden] { opacity: 0; visibility: hidden; pointer-events: none; transition: opacity 0.12s, visibility 0s 0.12s; }
+.block-drop-line[hidden] { display: none; }
+/* 关闭块管理时恢复原有的正文边距和原生右键行为;标题折叠开着时留出三角的地方 */
+#main[data-blocks="off"] #editor .ProseMirror { padding-left: 30px; }
+html[data-heading-fold="off"] #main[data-blocks="off"] #editor .ProseMirror { padding-left: 14px; }
+#main[data-blocks="off"] .block-handle, #main[data-blocks="off"] .block-level, #main[data-blocks="off"] .block-drop-line { display: none !important; }
+#main[data-blocks="off"][data-outline="hover"][data-ol-side="left"] #editor .ProseMirror { padding-left: 46px; }
+html[data-heading-fold="off"] #main[data-blocks="off"][data-outline="hover"][data-ol-side="left"] #editor .ProseMirror { padding-left: 30px; }
 @media (max-width: 520px) {
   #main[data-blocks="on"] #editor .ProseMirror { padding-left: 30px; }
+  /* 电脑的窄窗口:放得下手柄和三角,不显示级别标签。手机沿用上面的 30px */
+  html:not([data-mobile]) #main[data-blocks="on"] #editor .ProseMirror { padding-left: 46px; }
+  html:not([data-mobile]) #main[data-blocks="on"][data-outline="hover"][data-ol-side="left"] #editor .ProseMirror { padding-left: 64px; }
 }
 
 /* 表格行列操作多时菜单允许滚动，避免操作被窗口底部遮挡。 */
@@ -608,20 +627,53 @@ html[data-find-pos="bottom"] #status { order: 2; }
 #editor h2 { font-size: 1.25em; padding-bottom: 0.2em; border-bottom: 1px solid var(--code-border); }
 #editor h3 { font-size: 1.1em; }
 #editor h4, #editor h5, #editor h6 { font-size: 1em; }
+/* 标题折叠(0.5.10,见 js/headingfold.js 和 docs/design/heading-fold.md):三角在正文左边 -22 到 -2,对齐标题第一行的中线。
+   平时不显示;悬停标题行时显示,带一层淡底;收起的标题一直淡淡地显示 ▸。收起的内容 display: none */
+#editor .ProseMirror :is(h1, h2, h3, h4, h5, h6) { position: relative; }
+#editor .hfold-toggle {
+  position: absolute; left: -22px; z-index: 7;
+  top: calc((1.35em - 24px) / 2); top: calc((1lh - 24px) / 2);
+  display: flex; align-items: center; justify-content: center;
+  width: 20px; height: 24px; padding: 0; border-radius: 5px;
+  color: var(--hfold-color, var(--muted)); opacity: 0;
+  transition: opacity 0.12s, color 0.12s, background-color 0.12s;
+}
+#editor .hfold-toggle svg { width: 10px; height: 10px; fill: currentColor; stroke: none; transition: transform 0.12s ease-out; }
+#editor .hfold-closed > .hfold-toggle svg { transform: rotate(-90deg); }
+#editor :where(.hfold-closed) > .hfold-toggle { opacity: 0.55; }
+/* 设置里选了「一直显示」:展开的标题平时也淡淡地显示三角 */
+:where(html[data-hfold-show="always"]) #editor .hfold-toggle { opacity: 0.45; }
+:where(html[data-hfold-show="always"]) #editor :where(.hfold-closed) > .hfold-toggle { opacity: 0.55; }
+/* 悬停标题行:指着标题,或者指着它左边的手柄(blocks.js 给这个标题的三角加 .row) */
+#editor :where(h1, h2, h3, h4, h5, h6):hover > .hfold-toggle, #editor .hfold-toggle.row, #editor .hfold-toggle:focus-visible {
+  opacity: 1; background: color-mix(in srgb, var(--text) 7%, transparent);
+}
+#editor .hfold-toggle:hover, #editor .hfold-toggle:focus-visible { color: var(--text); background: color-mix(in srgb, var(--text) 14%, transparent); }
+#editor .hfold-toggle:active { background: color-mix(in srgb, var(--text) 20%, transparent); }
+/* 三角的颜色是渐变时用 SVG 渐变填充(见 headingfold.js 的 setHeadingFoldStyle);指着、按下时照样是文字色 */
+html[data-hfold-grad] #editor .hfold-toggle:not(:hover, :active, :focus-visible) path { fill: url(#hfold-grad); }
+#editor .hfold-hidden { display: none !important; }
+@media (hover: none) { #editor .hfold-toggle { opacity: 0.45; } }
 #editor p { margin: 0.3em 0 0.5em; }
 #editor ul, #editor ol { margin: 0.3em 0 0.6em; padding-left: 1.6em; }
 #editor li > p { margin: 0.1em 0; }
 #editor a { color: var(--accent); cursor: text; }
 #editor blockquote { margin: 0.5em 0; padding: 0.1em 0.9em; color: var(--muted); border-left: 3px solid var(--bar-border); }
 /* 折叠块保存成带 [!fold] 标记的普通 Markdown 引用；折叠仅控制编辑界面的可见性。 */
-#editor blockquote.fold-block { background: var(--code-bg); border: 1px solid var(--code-border); border-radius: 7px; padding: 5px 10px; color: var(--text); }
+/* 折叠块:「▾ 标题」,里面的内容缩进到标题文字下面。0.5.10 起没有底色和边框(以前像代码块),
+   三角和标题折叠的一样,指着变深灰 */
+#editor blockquote.fold-block { background: none; border: 0; border-radius: 0; padding: 0 0 0 28px; color: var(--text); }
 #editor blockquote.fold-block > p:first-of-type { display: none; }
 #editor blockquote.fold-block.fold-closed > :not(.fold-heading) { display: none; }
-.fold-heading { display: flex; align-items: center; gap: 6px; min-height: 30px; }
-.fold-heading button { color: var(--text); padding: 4px; border-radius: 4px; }
-.fold-heading button:hover { background: var(--accent-soft); }
-.fold-heading .fold-toggle { flex: none; width: 24px; font-size: 15px; }
-.fold-heading .fold-title { flex: 1; text-align: left; font-weight: 600; overflow-wrap: anywhere; }
+#editor blockquote.fold-block > .fold-heading { margin-left: -28px; }
+.fold-heading { display: flex; align-items: center; min-height: 30px; }
+.fold-heading button { color: var(--text); padding: 4px; border-radius: 5px; }
+.fold-heading button:hover { background: color-mix(in srgb, var(--text) 10%, transparent); }
+.fold-heading .fold-toggle { flex: none; display: flex; align-items: center; justify-content: center; width: 24px; height: 24px; color: var(--muted); }
+.fold-heading .fold-toggle:hover { color: var(--text); }
+.fold-heading .fold-toggle svg { width: 10px; height: 10px; fill: currentColor; stroke: none; }
+.fold-closed > .fold-heading .fold-toggle svg { transform: rotate(-90deg); }
+.fold-heading .fold-title { flex: 0 1 auto; text-align: left; font-weight: 600; overflow-wrap: anywhere; }
 #editor blockquote.fold-block > :last-child:not(.fold-heading) { margin-bottom: 0.1em; }
 #editor hr { border: none; border-top: 1px solid var(--code-border); margin: 1em 0; }
 #editor hr.ProseMirror-selectednode { border-top-color: var(--accent); }
@@ -718,7 +770,9 @@ html[data-find-pos="bottom"] #status { order: 2; }
 .cb-head input:hover { border-color: var(--code-border); }
 .cb-head input:focus { border-color: var(--accent); background: var(--bg); }
 .cb-head input::placeholder { color: var(--muted); opacity: 0.8; }
-.cb-title { max-width: 60%; font-weight: 600; text-overflow: ellipsis; }
+/* 标题按文字的宽度显示;这一行真放不下时才缩短标题(末尾显示省略号),按钮、行数和语言不缩 */
+.cb-title { flex: 0 1 auto; font-weight: 600; text-overflow: ellipsis; }
+.cb-head > :not(.cb-title) { flex-shrink: 0; }
 /* 没有标题时"添加标题"只在鼠标移到卡片上时出现 */
 .codeblock.no-title .cb-title:not(:focus)::placeholder { opacity: 0; }
 .codeblock.no-title:hover .cb-title::placeholder { opacity: 0.8; }
@@ -930,6 +984,7 @@ button.key-keys:hover { border-color: var(--accent); }
 #set-keys-preview { margin: 6px 0; padding: 8px 10px; border: 1px solid var(--code-border); border-radius: 8px; font-size: 12.5px; }
 #set-keys-changes { margin: 6px 0; padding-left: 18px; max-height: 160px; overflow: auto; }
 .fs-option.off { opacity: 0.5; }
+.hfold-option.off { opacity: 0.5; }
 .form .link { color: var(--accent); padding: 0; font-size: 12.5px; }
 .form .error { color: var(--danger); font-size: 12.5px; margin: 8px 0 0; }
 .form .inline { display: flex; gap: 6px; }
@@ -2142,6 +2197,30 @@ html[data-side="rail"] .side-list { align-items: center; gap: 6px; padding: 10px
 .page-link-menu button span { min-width: 0; overflow-wrap: anywhere; }
 .page-link-menu button small { flex-shrink: 0; max-width: 45%; overflow-wrap: anywhere; text-align: right; color: var(--muted); font-size: 11px; }
 .page-link-menu button.active { background: var(--accent-soft); }
+
+/* ---------- 打「/」快速插入(0.5.10,见 js/slashmenu.js):照语雀的样子,颜色跟着主题 ---------- */
+.slash-menu { width: 300px; max-width: calc(100vw - 8px); max-height: 380px; overflow-y: auto; overscroll-behavior: contain; padding: 4px 6px 6px; }
+.slash-menu .sm-title { padding: 8px 8px 4px; font-size: 12px; color: var(--muted); }
+/* 最近使用:一排小块,下面一条线隔开常用格式 */
+.slash-menu .sm-chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 2px 8px 10px; margin-bottom: 4px; border-bottom: 1px solid var(--code-border); }
+.slash-menu .sm-chips button { width: auto; padding: 3px 10px; border-radius: 6px; background: var(--code-bg); font-size: 12.5px; }
+/* 常用格式:六个一排,只有图标(指着有名字和简写) */
+.slash-menu .sm-grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 2px; padding-top: 4px; }
+.slash-menu .sm-grid button { display: flex; align-items: center; justify-content: center; height: 34px; padding: 0; font: 600 14px/1 var(--sans); color: var(--text); }
+.slash-menu .sm-grid small, .slash-menu .sm-icon small { font-size: 10px; margin: 4px 0 0 1px; }
+/* 基础:图标和名字,两个一排;功能块和搜索结果:一行一个,名字下面是说明,右边是简写 */
+.slash-menu .sm-tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 6px; }
+.slash-menu .sm-tiles button, .slash-menu .sm-rows button { display: flex; align-items: center; gap: 10px; padding: 5px 8px; }
+.slash-menu .sm-icon {
+  flex: none; display: flex; align-items: center; justify-content: center; width: 30px; height: 30px;
+  border: 1px solid var(--code-border); border-radius: 7px; background: var(--panel); color: var(--text); font: 600 13px/1 var(--sans);
+}
+.slash-menu svg { width: 16px; height: 16px; }
+.slash-menu .sm-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.slash-menu .sm-name { font-size: 13.5px; color: var(--text); }
+.slash-menu .sm-desc { font-size: 11.5px; color: var(--muted); overflow-wrap: anywhere; }
+.slash-menu .sm-key { flex: none; align-self: flex-start; margin-top: 2px; font: 11.5px var(--mono); color: var(--faint, var(--muted)); }
+.slash-menu button.active, .slash-menu .sm-chips button:hover { background: var(--accent-soft); }
 
 /* WebDAV 正在同步的轻量状态提示，避免旋转整条状态文字。 */
 .webdav-state-icon.spinning { display: inline-block; animation: webdav-rotate 1.3s linear infinite; }

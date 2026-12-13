@@ -1,18 +1,23 @@
 // ---------- 顶层 Markdown 块的菜单与拖放 ----------
 // 直接操作 ProseMirror 节点；笔记仍用原有 Markdown 读写，不另存块结构。
-import { $prose, Plugin, TextSelection, closeHistory } from "../vendor/milkdown.js";
+import { $prose, Plugin, TextSelection, closeHistory, serializerCtx } from "../vendor/milkdown.js";
 import { openMenu, toast } from "./ui.js";
 import { foldInfo, foldIsClosed, newFold, unfoldQuote, setFold } from "./foldblocks.js";
 import { blockLocation, moveNested, changeNested, listLevel } from "./nestedblocks.js";
 import { tableItems } from "./tableblocks.js";
 import { codeLines, plainText, COPY_CODE_ORIGIN } from "./toolbar.js";
+import { section } from "./headingfold.js";
+import { copyText } from "./codeblock.js";
 
 
 let blockEnabled = true;
 let contextMode = "system";
+// 标题行手柄左边显示级别标签 H1…H6(设置 → 编辑,默认显示)
+let showLevel = true;
 export function applyBlockSettings(settings) {
   blockEnabled = settings.block_enabled !== false;
   contextMode = settings.block_context_menu === "block" ? "block" : "system";
+  showLevel = settings.heading_level !== false;
   document.querySelector("#main")?.setAttribute("data-blocks", blockEnabled ? "on" : "off");
   if (!blockEnabled) document.querySelector(".block-handle")?.setAttribute("hidden", "");
 }
@@ -96,9 +101,14 @@ function makeBlock(schema, kind, source = null) {
   return null;
 }
 
+// 手柄上的六个点(用图形,不用「⠿」字:字在不同字体里大小、粗细不一样)
+const GRIP = '<svg viewBox="0 0 8 14" aria-hidden="true">' +
+  [2, 7, 12].map((y) => `<circle cx="2" cy="${y}" r="1.25"/><circle cx="6" cy="${y}" r="1.25"/>`).join("") + "</svg>";
+
 class BlockHandles {
-  constructor(view) {
+  constructor(view, ctx) {
     this.view = view;
+    this.ctx = ctx;
     this.host = document.getElementById("main");
     this.scroller = document.getElementById("editor");
     this.index = -1;
@@ -112,15 +122,23 @@ class BlockHandles {
     this.handle = document.createElement("button");
     this.handle.type = "button";
     this.handle.className = "block-handle";
-    this.handle.textContent = "⠿";
+    this.handle.innerHTML = GRIP;
     this.handle.title = "拖动块；点击或右键管理块";
     this.handle.setAttribute("aria-label", "管理当前块");
     this.handle.draggable = true;
     this.handle.hidden = true;
+    // 标题行最左边的级别标签(H1…H6),点一下复制这一节(copySection)
+    this.level = document.createElement("button");
+    this.level.type = "button";
+    this.level.className = "block-level";
+    this.level.title = "复制这一节";
+    this.level.hidden = true;
+    // 手柄停在哪个标题旁边,那个标题的折叠三角也显示(见 markRow)
+    this.row = null;
     this.marker = document.createElement("div");
     this.marker.className = "block-drop-line";
     this.marker.hidden = true;
-    this.host.append(this.handle, this.marker);
+    this.host.append(this.level, this.handle, this.marker);
 
     this.onMove = (e) => {
       if (!blockEnabled || this.dragging !== -1 || this.pointerDown) return;
@@ -136,8 +154,8 @@ class BlockHandles {
     };
     this.onLeave = (e) => {
       // 从手柄回到编辑区时交给 onMove 判断，真正离开编辑区和手柄才隐藏
-      if (this.dragging === -1 && !this.pointerDown && e.relatedTarget !== this.handle &&
-        !this.view.dom.contains(e.relatedTarget)) this.show(-1);
+      if (this.dragging === -1 && !this.pointerDown && !this.handle.contains(e.relatedTarget) &&
+        !this.level.contains(e.relatedTarget) && !this.view.dom.contains(e.relatedTarget)) this.show(-1);
     };
     // 按住手柄到 dragstart 之间保留 DOM，否则浏览器会取消拖动。
     this.onPress = (e) => { if (e.button === 0) this.pointerDown = true; };
@@ -161,6 +179,7 @@ class BlockHandles {
       this.pointerDown = false;
       this.dragging = this.index >= 0 && this.activeLoc?.parent.type.name === "doc" ? this.index : -2;
       this.draggingLoc = this.activeLoc;
+      this.handle.classList.add("dragging");
       e.dataTransfer.effectAllowed = "move";
       e.dataTransfer.setData("text/plain", "minipad-block");
     };
@@ -226,6 +245,22 @@ class BlockHandles {
     this.view.dom.addEventListener("drop", this.onDrop, true);
     this.scroller.addEventListener("scroll", this.onScroll);
     this.handle.addEventListener("mouseleave", this.onLeave);
+    this.level.addEventListener("mouseleave", this.onLeave);
+    // 按下时不抢编辑区的焦点,复制完光标还在原处
+    this.level.addEventListener("mousedown", (e) => e.preventDefault());
+    this.level.addEventListener("click", () => this.copySection());
+  }
+
+  // 复制标题和它下面的内容(到下一个同级或更高级标题之前,收起的也算),按存盘时的 Markdown 写法
+  async copySection() {
+    const loc = this.activeLoc;
+    if (loc?.node.type.name !== "heading") return;
+    const { doc, schema } = this.view.state;
+    const end = section(doc, loc.pos)?.[1] ?? loc.pos + loc.node.nodeSize;
+    const $pos = doc.resolve(loc.pos);
+    const part = schema.topNodeType.createAndFill(null, $pos.parent.content.cut(loc.pos - $pos.start(), end - $pos.start()));
+    const text = part ? this.ctx.get(serializerCtx)(part).replace(/\n+$/, "") : doc.textBetween(loc.pos, end, "\n\n");
+    toast((await copyText(text)) ? "已复制这一节" : "复制失败");
   }
 
   cellPosition(cell) {
@@ -256,18 +291,23 @@ class BlockHandles {
   // 编辑区自身的留白（左边栏、右侧空白、块间空隙）按高度找这一行最里层的元素，
   // 和指着这一行文字时得到同一个块；空隙归近的一边，最后一块下面不算。
   rowTarget(y) {
-    // 顶层块从上到下排列，二分查找，长文档里也不卡
+    // 顶层块从上到下排列，二分查找，长文档里也不卡。收起的标题下面的块看不见(高度为 0)，
+    // 按前面最近一个看得见的块算，二分查找照样成立
     const blocks = this.view.dom.children;
+    const shown = (i) => {
+      while (i > 0 && !blocks[i].getClientRects().length) i--;
+      return blocks[i];
+    };
     let lo = 0, hi = blocks.length;
     while (lo < hi) {
       const mid = (lo + hi) >> 1;
-      if (blocks[mid].getBoundingClientRect().bottom <= y) lo = mid + 1;
+      if (shown(mid).getBoundingClientRect().bottom <= y) lo = mid + 1;
       else hi = mid;
     }
     if (lo === blocks.length) return null;
-    let el = blocks[lo];
+    let el = shown(lo);
     const top = el.getBoundingClientRect().top;
-    if (lo > 0 && y < top && y - blocks[lo - 1].getBoundingClientRect().bottom < top - y) el = blocks[lo - 1];
+    if (lo > 0 && y < top && y - shown(lo - 1).getBoundingClientRect().bottom < top - y) el = shown(lo - 1);
     // 再往里找到这一行最里层的元素；折叠起来的内容高度为 0，不算
     while (el.firstElementChild) {
       let near = null, best = Infinity;
@@ -288,20 +328,56 @@ class BlockHandles {
     this.position();
   }
 
+  hide() {
+    this.handle.hidden = true;
+    this.level.hidden = true;
+    this.markRow(null);
+  }
+
+  // 位置见 docs/design/heading-fold.md:以正文左边缘为 0,普通块的手柄在 -22 到 -4;
+  // 标题行排成「H1 ⠿ ▾」:级别标签 -64 到 -44,手柄 -42 到 -24,-22 到 -2 是折叠三角(headingfold.js 画的)
   position() {
-    if (!blockEnabled || !this.activeLoc || !this.view.editable) {
-      this.handle.hidden = true;
-      return;
-    }
-    const el = this.activeLoc.el;
-    if (!el) { this.handle.hidden = true; return; }
+    if (!blockEnabled || !this.activeLoc || !this.view.editable) return this.hide();
+    const { el, node } = this.activeLoc;
+    if (!el) return this.hide();
     const rect = el.getBoundingClientRect();
     const host = this.host.getBoundingClientRect();
-    if (rect.bottom <= host.top || rect.top >= host.bottom) { this.handle.hidden = true; return; }
-    this.handle.style.top = Math.max(0, rect.top - host.top + 2) + "px";
+    if (rect.bottom <= host.top || rect.top >= host.bottom) return this.hide();
+    const heading = node.type.name === "heading";
+    // 竖直方向对齐第一行的中线:段落、标题、列表项按行高,代码块、表格这些按最上面 30px
+    const line = node.type.name === "list_item" && el.firstElementChild?.matches("p") ? el.firstElementChild : el;
+    const style = getComputedStyle(line);
+    const lineHeight = heading || line.matches("p")
+      ? parseFloat(style.lineHeight) || parseFloat(style.fontSize) * 1.35
+      : Math.min(rect.height, 30);
+    const top = Math.max(0, line.getBoundingClientRect().top - host.top + (lineHeight - 24) / 2) + "px";
+    // 不超出编辑区左边;左边有目录短线时不盖住短线
+    let floor = 2;
+    const strip = this.host.dataset.outline === "hover" && this.host.dataset.olSide === "left" &&
+      document.querySelector("#outline:not([hidden]) .ol-strip");
+    if (strip) floor = Math.max(floor, strip.getBoundingClientRect().right - host.left);
+    const x = rect.left - host.left;
     // 列表项的勾选框位于左侧约 20px；拖动柄再向左挪，避免挡住任务方框。
-    this.handle.style.left = Math.max(2, rect.left - host.left - (this.activeLoc.node.type.name === "list_item" ? 54 : 27)) + "px";
+    this.handle.style.top = top;
+    this.handle.style.left = Math.max(floor, x - (heading ? 42 : node.type.name === "list_item" ? 49 : 22)) + "px";
     this.handle.hidden = false;
+    // 级别标签放得下才显示(窄窗口、左边有目录短线时没有地方)
+    this.level.hidden = !heading || !showLevel || x - 64 < floor;
+    if (!this.level.hidden) {
+      this.level.textContent = "H" + node.attrs.level;
+      this.level.style.top = top;
+      this.level.style.left = x - 64 + "px";
+    }
+    this.markRow(heading ? el.querySelector(":scope > .hfold-toggle") : null);
+  }
+
+  // 指着手柄、级别标签时不在标题上面,标题的折叠三角也要照样显示(style.css 的 .hfold-toggle.row)。
+  // 三角是编辑器画的小部件,改它的 class 编辑器不管
+  markRow(toggle) {
+    if (this.row === toggle) return;
+    this.row?.classList.remove("row");
+    toggle?.classList.add("row");
+    this.row = toggle;
   }
 
   positionMarker() {
@@ -328,6 +404,7 @@ class BlockHandles {
   }
 
   finishDrag() {
+    this.handle.classList.remove("dragging");
     this.dragging = -1;
     this.draggingLoc = null;
     this.dropLoc = null;
@@ -394,9 +471,9 @@ class BlockHandles {
       act: () => this.change(index, action, kind),
     })), x, y);
     openMenu([
+      { id: "block-convert", label: "转换块类型 ›", act: () => types("convert") },
       { id: "block-insert-before", label: "在上方插入块 ›", act: () => types("insert-before") },
       { id: "block-insert-after", label: "在下方插入块 ›", act: () => types("insert-after") },
-      { id: "block-convert", label: "转换块类型 ›", act: () => types("convert") },
       ...(foldInfo(node) ? [{ id: "block-fold-toggle", label: foldIsClosed(this.view, blockAt(this.view.state.doc, index)) ? "展开折叠块" : "收起折叠块", act: () => setFold(this.view, blockAt(this.view.state.doc, index), { closed: !foldIsClosed(this.view, blockAt(this.view.state.doc, index)) }) }] : []),
       { id: "block-up", label: "上移一块", disabled: index === 0, act: () => this.move(index, index - 1) },
       { id: "block-down", label: "下移一块", disabled: index === this.view.state.doc.childCount - 1, act: () => this.move(index, index + 2) },
@@ -471,9 +548,9 @@ class BlockHandles {
       if (!okay) toast("上一个块不是可嵌套的引用或折叠块");
     };
     openMenu([
+      { id: "block-convert", label: "转换块类型 ›", disabled: listItem && !singleItemList, act: () => convert("convert") },
       { id: "block-insert-before", label: "在上方插入块 ›", act: () => convert("insert-before") },
       { id: "block-insert-after", label: "在下方插入块 ›", act: () => convert("insert-after") },
-      { id: "block-convert", label: "转换块类型 ›", disabled: listItem && !singleItemList, act: () => convert("convert") },
       ...(outerQuote ? [{ id: "block-outer", label: "管理外层引用／折叠块 ›", act: () => {
         if (outerQuote.parent.type.name === "doc") this.menu(outerQuote.index, x, y);
         else this.menuNested(outerQuote, x, y);
@@ -497,6 +574,7 @@ class BlockHandles {
       Math.max(4, Math.min(y, window.innerHeight - 340)));
   }
 
+  // 收起、展开只换装饰,文档没变:重新摆一次,三角重画了的话 .row 也挪到新的三角上(见 markRow)
   update(view, previous) {
     this.view = view;
     if (previous.doc !== view.state.doc) this.show(-1);
@@ -514,8 +592,9 @@ class BlockHandles {
     this.view.dom.removeEventListener("drop", this.onDrop, true);
     this.scroller.removeEventListener("scroll", this.onScroll);
     this.handle.remove();
+    this.level.remove();
     this.marker.remove();
   }
 }
 
-export const blockManager = $prose(() => new Plugin({ view: (view) => new BlockHandles(view) }));
+export const blockManager = $prose((ctx) => new Plugin({ view: (view) => new BlockHandles(view, ctx) }));

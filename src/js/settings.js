@@ -265,6 +265,13 @@ export function openSettings() {
   $("#set-block-context").value = s.block_context_menu === "block" ? "block" : "system";
   $("#set-code-exit").value = ["blank2", "blank3", "ctrl"].includes(s.code_exit_mode) ? s.code_exit_mode : "blank3";
   $("#set-fold-save").checked = s.fold_save_state !== false;
+  $("#set-heading-fold").checked = s.heading_fold !== false;
+  $("#set-heading-fold-show").value = s.heading_fold_show === "always" ? "always" : "hover";
+  headingFoldColor.show(s.heading_fold_color || "");
+  $("#set-heading-level").checked = s.heading_level !== false;
+  updateHeadingFoldOptions();
+  $("#set-click-below").checked = s.click_below_fill !== false;
+  $("#set-slash-menu").checked = s.slash_menu !== false;
   $("#set-long-page").checked = s.long_page_lazy !== false;
   $("#set-image-paste").checked = s.image_paste !== false;
   $("#set-image-size").value = ["medium", "small"].includes(s.image_size) ? s.image_size : "full";
@@ -340,7 +347,7 @@ export function openSettings() {
   backupInfo = null;
   updateBackup();
   $("#settings").hidden = false;
-  for (const picker of [accentColor, edgeColor, localPathColor, attachmentColor, pageLinkColor, pageLinkBrokenColor, backlinksColor, webdavColor, findColor, outlineColor, ballColor]) picker.reopen();
+  for (const picker of [accentColor, edgeColor, localPathColor, attachmentColor, pageLinkColor, pageLinkBrokenColor, backlinksColor, webdavColor, findColor, outlineColor, ballColor, headingFoldColor]) picker.reopen();
   showSettingsPage(page, { focus: true });
   api
     .invoke("backup_info")
@@ -466,6 +473,23 @@ const findColor = colorPicker(
 // 跟随强调色时,预览用这里正在选的强调色
 function updateFindPreview() {
   findColors($("#set-find-preview"), findColor.value || accentColor.value);
+}
+
+// 标题折叠三角的颜色(0.5.10),默认跟随文字灰
+const headingFoldColor = colorPicker(
+  "heading-fold",
+  "#set-heading-fold-color",
+  [{ name: "跟随文字灰", value: "" }, ...ACCENTS.filter((a) => a.value)],
+  "var(--muted)",
+);
+// 关掉标题折叠时,三角的两项变灰、点不了;「显示标题级别」不跟着折叠开关。
+// 用 inert:颜色库打开、换一类时会重画色块,逐个设 disabled 管不住
+function updateHeadingFoldOptions() {
+  const off = !$("#set-heading-fold").checked;
+  for (const el of document.querySelectorAll(".hfold-option")) {
+    el.classList.toggle("off", off);
+    el.inert = off;
+  }
 }
 
 // 目录里当前标题的颜色,上面是预览
@@ -852,6 +876,12 @@ async function submitSettings() {
     block_context_menu: $("#set-block-context").value,
     code_exit_mode: $("#set-code-exit").value,
     fold_save_state: $("#set-fold-save").checked,
+    heading_fold: $("#set-heading-fold").checked,
+    heading_fold_show: $("#set-heading-fold-show").value,
+    heading_fold_color: headingFoldColor.value,
+    heading_level: $("#set-heading-level").checked,
+    click_below_fill: $("#set-click-below").checked,
+    slash_menu: $("#set-slash-menu").checked,
     long_page_lazy: $("#set-long-page").checked,
     image_paste: $("#set-image-paste").checked,
     image_size: $("#set-image-size").value,
@@ -963,7 +993,7 @@ function updateMigration() {
 }
 
 export function bindSettings() {
-  for (const picker of [accentColor, edgeColor, localPathColor, attachmentColor, pageLinkColor, pageLinkBrokenColor, backlinksColor, webdavColor, findColor, outlineColor, ballColor]) picker.install();
+  for (const picker of [accentColor, edgeColor, localPathColor, attachmentColor, pageLinkColor, pageLinkBrokenColor, backlinksColor, webdavColor, findColor, outlineColor, ballColor, headingFoldColor]) picker.install();
   bindKeys();
   for (const id of ["#set-capture", "#set-capture-target"]) $(id).addEventListener("input", updateCaptureOptions);
   for (const id of ["#set-fs", "#set-fs-width"]) $(id).addEventListener("input", updateFullscreenOptions);
@@ -975,6 +1005,7 @@ export function bindSettings() {
   $("#set-snippet-reset").addEventListener("click", () => showSnippets(DEFAULT_SNIPPETS));
   $("#set-save").addEventListener("click", submitSettings);
   $("#set-block-enabled").addEventListener("change", () => { $("#set-block-context").disabled = !$("#set-block-enabled").checked; });
+  $("#set-heading-fold").addEventListener("change", updateHeadingFoldOptions);
   for (const id of ["#set-quick-limit", "#set-quick-gradient-limit", "#set-quick-material-limit", "#set-color-layout", "#set-gradient-shape", "#set-gradient-names"]) {
     $(id).addEventListener("input", refreshSharedColors);
   }

@@ -16,6 +16,9 @@ import { DEFAULT_SHARE_PAGE, SHARE_PAGE_NAME, shareLines, shareBlock, insertShar
 import { attachmentMarkdown, imageMarkdown } from "./attachments.js";
 import { fillVars, CURSOR } from "./vars.js";
 import { revealFolds } from "./foldblocks.js";
+import { setHeadingFold, setHeadingFoldStyle } from "./headingfold.js";
+import { setClickBelow } from "./fillbelow.js";
+import { setSlashHost, setSlashMenu } from "./slashmenu.js";
 
 const invoke = window.__TAURI__?.core?.invoke;
 const el = (id) => document.getElementById(id);
@@ -59,7 +62,11 @@ const AUTOLINK = /<(?:[A-Za-z][A-Za-z0-9+.-]{1,31}:[^\s<>]*|[^\s<>@]+@[^\s<>]+)>
 // A backslash-escaped \< (what the editor writes for a literal <) is text too; an even run of
 // backslashes before < escapes only itself, so that < still starts a tag.
 const ESCAPED_LT = /(?<!\\)((?:\\\\)*)\\</g;
-const needsSource = (md) => /<(?!\/?span\b)[A-Za-z][^>]*>/i.test(md.replace(CODE, "").replace(AUTOLINK, "").replace(ESCAPED_LT, "$1"));
+// The editor writes a blank line as a line of its own holding just <br /> (also inside quotes and
+// list items) and reads it back as a blank line, so that is not HTML either. Only that exact
+// form: other <br> spellings, and <br /> in a table cell, are not kept as they are.
+const BLANK_LINE = /^[ \t]*(?:>[ \t]?)*[ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+(?:\[[ xX]\][ \t]+)?)?<br \/>\r?$/gm;
+const needsSource = (md) => /<(?!\/?span\b)[A-Za-z][^>]*>/i.test(md.replace(CODE, "").replace(AUTOLINK, "").replace(ESCAPED_LT, "$1").replace(BLANK_LINE, ""));
 
 // A failed save keeps the note dirty; flush() retries a few times, from whichever path called it,
 // so a brief storage error heals itself.
@@ -650,6 +657,11 @@ setPageLinkHost({
     .flatMap((b) => b.notes.filter((n) => b.name !== currentBook || n.name !== selected?.name).map((n) => ({ book: b.name, name: n.name }))),
   open: (target) => void openPageLink(target),
 });
+// 「/」菜单的图片和底栏「＋ 图片」一样;手机上没有附件
+setSlashHost({
+  can: (kind) => kind === "image" && !el("insert-image").disabled,
+  pick: () => el("insert-image").click(),
+});
 async function openPageLink(target) {
   const r = resolveTarget(linkIndex(), target, currentBook);
   if (r.book == null) return notify(`没有「${r.bookLabel}」这个笔记本`);
@@ -900,7 +912,11 @@ function headingScroll(dom) {
 function currentHeading(list) {
   const line = el("page").getBoundingClientRect().top + coverHeight() + 40;
   let at = -1;
-  list.forEach((h, i) => { if ((view.nodeDOM(h.pos)?.getBoundingClientRect?.().top ?? Infinity) <= line) at = i; });
+  // 收起的标题下面的标题看不见(display: none),不算
+  list.forEach((h, i) => {
+    const dom = view.nodeDOM(h.pos);
+    if (dom?.getClientRects?.().length && dom.getBoundingClientRect().top <= line) at = i;
+  });
   return at;
 }
 function showOutline(open) {
@@ -1833,10 +1849,11 @@ const SHARE_MAX_COUNT = [5, 20, 50];
 // 安卓那边收分享时要知道的设置(见 syncShareTarget)
 const SHARE_NATIVE = ["share_enabled", "share_images", "share_files", "share_image_quality", "share_heic", "share_max_mb", "share_max_count"];
 let look = loadLook();
-// 页面链接的两种颜色:第一个色块是默认的(跟随强调色 / 灰色),别的颜色来自共用的颜色库,和电脑版一样
-const pageLinkColors = [
+// 页面链接的两种颜色、标题折叠三角的颜色:第一个色块是默认的(跟随强调色 / 灰色 / 文字灰),别的颜色来自共用的颜色库,和电脑版一样
+const lookColors = [
   ["page_link_color", "look-page-link-color", "跟随强调色", "var(--accent)"],
   ["page_link_broken_color", "look-page-link-broken-color", "灰色", "var(--muted)"],
+  ["heading_fold_color", "look-heading-fold-color", "跟随文字灰", "var(--muted)"],
 ].map(([field, box, name, swatch]) => {
   const first = document.createElement("button");
   first.type = "button";
@@ -1882,6 +1899,12 @@ function loadLook() {
     local_path_enabled: saved.local_path_enabled === true,
     // 很长的页面只排版看得见的部分(和电脑版设置里的同名字段一样)
     long_page_lazy: saved.long_page_lazy !== false,
+    // 标题折叠、点正文下面的空白处补空行(0.5.10,和电脑版设置里的同名字段一样)
+    heading_fold: saved.heading_fold !== false,
+    heading_fold_color: tidyAccent(typeof saved.heading_fold_color === "string" ? saved.heading_fold_color : ""),
+    click_below_fill: saved.click_below_fill !== false,
+    // 打「/」弹出快速插入菜单(0.5.10,和电脑版设置里的同名字段一样)
+    slash_menu: saved.slash_menu !== false,
     // 格式栏右边「自定义」挑的按钮和顺序(和电脑版设置里的同名字段一样)
     format_bar_hidden: Array.isArray(saved.format_bar_hidden) ? saved.format_bar_hidden : [],
     format_bar_order: Array.isArray(saved.format_bar_order) ? saved.format_bar_order : [],
@@ -1979,12 +2002,24 @@ function applyLook() {
   el("look-local-path").checked = look.local_path_enabled;
   el("look-long-page").checked = look.long_page_lazy;
   setLazyLongPages(look.long_page_lazy);
+  el("look-heading-fold").checked = look.heading_fold;
+  setHeadingFold(look.heading_fold);
+  setHeadingFoldStyle({ color: look.heading_fold_color });
+  // 折叠关着时三角颜色用不上;用 inert,下面颜色库重画的色块也点不了
+  for (const row of settingsSheet.querySelectorAll(".hfold-option")) {
+    row.classList.toggle("off", !look.heading_fold);
+    row.inert = !look.heading_fold;
+  }
+  el("look-click-below").checked = look.click_below_fill;
+  setClickBelow(look.click_below_fill);
+  el("look-slash-menu").checked = look.slash_menu;
+  setSlashMenu(look);
   for (const b of el("look-link-open").children) b.setAttribute("aria-pressed", String(b.dataset.linkOpen === look.link_open));
   el("look-link-tap-edit").checked = look.link_tap_edit;
   el("look-page-links").checked = look.page_links;
   for (const b of el("look-page-link-suggest").children) b.setAttribute("aria-pressed", String(b.dataset.suggest === look.page_link_suggest));
   el("look-page-link-cn").checked = look.page_link_cn_brackets;
-  for (const c of pageLinkColors) c.show();
+  for (const c of lookColors) c.show();
   applyPageLinkSettings(look, { mobile: true, tapEdit: look.link_tap_edit });
   el("look-calc").checked = look.calc_key === "equals";
   el("look-backlinks").checked = look.backlinks;
@@ -2045,6 +2080,9 @@ for (const [box, attr, field] of [["look-share-max", "shareMax", "share_max_mb"]
 el("look-debug").addEventListener("change", (e) => setLook({ debug: e.target.checked }));
 el("look-local-path").addEventListener("change", (e) => setLook({ local_path_enabled: e.target.checked }));
 el("look-long-page").addEventListener("change", (e) => setLook({ long_page_lazy: e.target.checked }));
+el("look-heading-fold").addEventListener("change", (e) => setLook({ heading_fold: e.target.checked }));
+el("look-click-below").addEventListener("change", (e) => setLook({ click_below_fill: e.target.checked }));
+el("look-slash-menu").addEventListener("change", (e) => setLook({ slash_menu: e.target.checked }));
 for (const b of el("look-link-open").children) b.addEventListener("click", () => setLook({ link_open: b.dataset.linkOpen }));
 el("look-link-tap-edit").addEventListener("change", (e) => setLook({ link_tap_edit: e.target.checked }));
 el("look-page-links").addEventListener("change", (e) => setLook({ page_links: e.target.checked }));
@@ -2210,7 +2248,7 @@ function showSettings(open) {
   settingsSheet.hidden = !open;
   settingsBackdrop.hidden = !open;
   if (open) {
-    for (const c of pageLinkColors) c.reopen();
+    for (const c of lookColors) c.reopen();
     showShareOptions();
     if (!drawer.hidden) toggleDrawer(false);
     el("close-settings").focus();
@@ -2368,6 +2406,8 @@ async function start() {
       mobile: true,
       mobileImagePlugin: images,
       onChange: (note) => { if (note === selected) scheduleSave(); },
+      // 收起的标题记在哪个名字下(见 headingfold.js),和电脑上一样是笔记本和页面名
+      pageKey: (note) => (note?.name != null && note.book != null ? JSON.stringify([note.book, note.name]) : null),
       openLink,
       emptyBold: () => {},
     });

@@ -506,6 +506,15 @@
               <option value="ctrl">仅 Ctrl+Enter 退出</option>
             </select></label>
             <label class="row check"><input id="set-fold-save" type="checkbox" /> <span>把折叠状态写入 Markdown（关闭后仅改变界面显示）</span></label>
+            <label class="row check"><input id="set-heading-fold" type="checkbox" /> <span>标题可以折叠:鼠标移到标题上,左边出现小三角,点了收起到下一个同级或更高级标题(只记在这台电脑上,不写进 Markdown)</span></label>
+            <label class="row hfold-option"><span>折叠三角</span><select id="set-heading-fold-show">
+              <option value="hover">悬停时显示</option>
+              <option value="always">一直显示（淡）</option>
+            </select></label>
+            <div class="row col hfold-option"><span>折叠三角颜色（留空跟随文字灰）</span><div id="set-heading-fold-color" class="accent-swatches"></div></div>
+            <label class="row check"><input id="set-heading-level" type="checkbox" /> <span>鼠标移到标题上时,左边显示标题级别(H1、H2…)</span></label>
+            <label class="row check"><input id="set-click-below" type="checkbox" /> <span>点正文下面的空白处:补上空行,光标放在点的那一行(没打字就离开,补的空行会去掉)</span></label>
+            <label class="row check"><input id="set-slash-menu" type="checkbox" /> <span>打「/」弹出快速插入菜单:标题、列表、表格、代码块、折叠块……接着打字可以筛,比如 /dmk 是代码块(中文输入法下在空行开头打「、」也行)</span></label>
             <label class="row check"><input id="set-long-page" type="checkbox" /> <span>很长的页面只排版看得见的部分(两万字以上的页面打字更快)</span></label>
             <label class="row check"><input id="set-image-paste" type="checkbox" /> <span>粘贴或拖进来的图片存进笔记本文件夹里的 assets,页面里写成 ![](assets/…)</span></label>
             <label class="row"><span>图片显示大小</span><select id="set-image-size">

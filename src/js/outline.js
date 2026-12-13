@@ -148,7 +148,8 @@ function updateActive() {
   const r = sc.getBoundingClientRect();
   const tops = headings.map((h) => {
     const dom = view.nodeDOM(h.pos);
-    return dom?.getBoundingClientRect ? dom.getBoundingClientRect().top : Infinity;
+    // 收起的标题下面的标题看不见(display: none),不算
+    return dom?.getClientRects?.().length ? dom.getBoundingClientRect().top : Infinity;
   });
   let at = -1;
   tops.forEach((t, i) => t <= r.top + READ_LINE && (at = i));
