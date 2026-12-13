@@ -62,7 +62,11 @@ const AUTOLINK = /<(?:[A-Za-z][A-Za-z0-9+.-]{1,31}:[^\s<>]*|[^\s<>@]+@[^\s<>]+)>
 // A backslash-escaped \< (what the editor writes for a literal <) is text too; an even run of
 // backslashes before < escapes only itself, so that < still starts a tag.
 const ESCAPED_LT = /(?<!\\)((?:\\\\)*)\\</g;
-const needsSource = (md) => /<(?!\/?span\b)[A-Za-z][^>]*>/i.test(md.replace(CODE, "").replace(AUTOLINK, "").replace(ESCAPED_LT, "$1"));
+// The editor writes a blank line as a line of its own holding just <br /> (also inside quotes and
+// list items) and reads it back as a blank line, so that is not HTML either. Only that exact
+// form: other <br> spellings, and <br /> in a table cell, are not kept as they are.
+const BLANK_LINE = /^[ \t]*(?:>[ \t]?)*[ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+(?:\[[ xX]\][ \t]+)?)?<br \/>\r?$/gm;
+const needsSource = (md) => /<(?!\/?span\b)[A-Za-z][^>]*>/i.test(md.replace(CODE, "").replace(AUTOLINK, "").replace(ESCAPED_LT, "$1").replace(BLANK_LINE, ""));
 
 // A failed save keeps the note dirty; flush() retries a few times, from whichever path called it,
 // so a brief storage error heals itself.

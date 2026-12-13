@@ -1264,6 +1264,30 @@ test("Android local path option stays optional and changing appearance keeps edi
   } finally { await context.close(); }
 });
 
+test("0.5.10: blank lines (written as <br /> lines, also in quotes and lists) open in the rich editor and save back unchanged; <br /> in a table cell still uses the source", async () => {
+  const { context, page, errors } = await open();
+  try {
+    const content = "第一段\n\n<br />\n\n<br />\n\n> 引用\n>\n> <br />\n>\n> 下一段\n\n- 一项\n- <br />\n- [ ] <br />\n\n1. 一\n2. <br />\n\n末尾";
+    await page.evaluate((content) => window.__mobileTest.disk[0].notes.push(
+      { name: "空行", content, unreadable: false },
+      { name: "表格", content: "| a | b |\n| - | - |\n| <br /> | x |", unreadable: false },
+    ), content);
+    await page.click("#refresh");
+    await chooseNote(page, "空行");
+    await page.locator(".ProseMirror p").filter({ hasText: "末尾" }).waitFor();
+    assert.equal(await page.locator("#source").isHidden(), true, "blank lines are not HTML");
+    await page.locator(".ProseMirror p").filter({ hasText: "末尾" }).click();
+    await page.keyboard.press("End");
+    await page.keyboard.type("!");
+    await page.waitForFunction(() => window.__mobileTest.disk[0].notes.find((n) => n.name === "空行").content.endsWith("末尾!"));
+    assert.equal(await page.evaluate(() => window.__mobileTest.disk[0].notes.find((n) => n.name === "空行").content), content + "!");
+    // 表格格子里的 <br /> 编辑器留不住,还是用源码
+    await chooseNote(page, "表格");
+    await page.locator("#source").waitFor({ state: "visible" });
+    assert.deepEqual(errors, []);
+  } finally { await context.close(); }
+});
+
 test("a literal \\<a href> typed as text stays in the rich editor, an unescaped one still uses the source", async () => {
   const { context, page, errors } = await open();
   try {
@@ -3248,6 +3272,12 @@ test("0.5.10: tapping below the text while editing adds blank lines down to the 
     await page.waitForFunction(() => window.__mobileTest.disk[0].notes[0].content.endsWith("末尾"));
     const saved = await page.evaluate(() => window.__mobileTest.disk[0].notes[0].content);
     assert.match(saved, /^# 标题\n\n第一段\n\n(<br \/>\n\n)+末尾$/);
+    // 空行写成的 <br /> 不是 HTML:换到别的页面再回来,还是正常的编辑器,不变成源码模式
+    await chooseNote(page, "二");
+    await chooseNote(page, "一");
+    await page.locator(".ProseMirror p").filter({ hasText: "末尾" }).waitFor();
+    assert.equal(await page.locator("#source").isHidden(), true, "blank lines are not HTML");
+    assert.equal((await blocks(page)).length, added + 2, "the blank lines are still there");
     // 阅读模式里点:什么也不加
     await page.click("#mode");
     const before = await blocks(page);
