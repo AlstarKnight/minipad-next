@@ -4,7 +4,7 @@
 import { $prose, Plugin, commandsCtx, undo, redo, liftListItem, TextSelection, wrapInOrderedListCommand, wrapInBulletListCommand, turnIntoTextCommand, wrapInHeadingCommand } from "../vendor/milkdown.js";
 import { BUTTONS, headingLevel, codeToText, plainText, COPY_CODE_ORIGIN } from "./toolbar.js";
 import { openMenu, closeMenu, toast } from "./ui.js";
-import { setColor, colorAt } from "./colors.js";
+import { setColor, colorAt, colorsIn } from "./colors.js";
 import { parseAccent } from "./accent.js";
 import { makeSharedColorTools } from "./sharedcolors.js";
 import { foldInfo } from "./foldblocks.js";
@@ -338,6 +338,9 @@ class Bar {
     const shared = makeSharedColorTools({
       id: mark,
       getValue: () => colorAt(this.view.state, mark) || btn.dataset.last || "#d9822b",
+      // 标的是光标处真正的颜色:没有颜色就标「默认颜色」,不标上次用的
+      getCurrent: () => colorsIn(this.view.state, mark),
+      noneButton: clear,
       onApply: (value) => pick(value),
       previewMode: mark === "text_color" ? "text" : "background",
     });

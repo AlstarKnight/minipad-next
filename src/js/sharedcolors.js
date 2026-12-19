@@ -4,6 +4,7 @@
 // 快捷色合在 settings.quick_colors 里，按类型过滤出每一类。
 import { state } from "./state.js";
 import { GRADIENTS, parseAccent, tidyAccent, gradientOf } from "./accent.js";
+import { colorStyle } from "./colors.js";
 import { toast, ask } from "./ui.js";
 
 const QUICK = 5;
@@ -255,14 +256,66 @@ const lightText = (value) => (parseAccent(value)?.stops || []).some((hex) => {
   });
   return channels[0] * 0.2126 + channels[1] * 0.7152 + channels[2] * 0.0722 > 0.45;
 });
+// 颜色的名字和类别（当前颜色一行、预览卡）：内置的渐变和材质用它们的名字，没有名字的纯色显示色值
+const describe = (color) => {
+  const kind = kindOf(color);
+  const name = gradientName(color) ||
+    (parseAccent(color)?.to ? (kind === "material" ? "自定义材质" : "自定义渐变") : color.toUpperCase());
+  return { name, kind: KIND_LIBRARY[kind] };
+};
+// 当前颜色（0.5.11）：强调色的粗圈加右上角的小勾，色块和「默认颜色」按钮共用
+const CHECK = '<svg viewBox="0 0 8 8" aria-hidden="true"><path d="M1.5 4.2l1.7 1.6L6.6 2.3"/></svg>';
+const markCurrent = (el, on) => {
+  el.classList.toggle("on", on);
+  el.querySelector(":scope > .uc-check")?.remove();
+  if (!on) return;
+  const check = make("span", "uc-check");
+  check.innerHTML = CHECK;
+  el.append(check);
+};
+
+// ---- 预览卡（0.5.11，只在电脑上）：鼠标停在色块上 350ms（键盘聚焦时马上）弹出，
+// 显示名字、完整色条和真实效果。整个页面共用一张，不挡鼠标。----
+const card = { el: null, anchor: null, showTimer: 0, hideTimer: 0 };
+const hideCard = () => {
+  clearTimeout(card.showTimer);
+  clearTimeout(card.hideTimer);
+  card.anchor = null;
+  if (card.el) card.el.hidden = true;
+};
+function showCard(anchor, fill) {
+  clearTimeout(card.showTimer);
+  clearTimeout(card.hideTimer);
+  if (!anchor.isConnected || !anchor.getClientRects().length) return hideCard();
+  if (!card.el) {
+    card.el = make("div", "uc-card");
+    card.el.setAttribute("aria-hidden", "true");
+    document.body.append(card.el);
+    // 滚动、按 Esc、窗口失去焦点时马上收起
+    document.addEventListener("scroll", hideCard, true);
+    document.addEventListener("keydown", (e) => { if (e.key === "Escape") hideCard(); }, true);
+    window.addEventListener("blur", hideCard);
+  }
+  card.anchor = anchor;
+  fill(card.el);
+  card.el.hidden = false;
+  // 色块下方 6px、左边对齐；下面放不下就放上面；左右离窗口边至少 8px
+  const r = anchor.getBoundingClientRect();
+  const { offsetWidth: width, offsetHeight: height } = card.el;
+  const above = r.top - 6 - height;
+  card.el.style.top = (r.bottom + 6 + height > window.innerHeight - 8 && above >= 8 ? above : r.bottom + 6) + "px";
+  card.el.style.left = Math.max(8, Math.min(r.left, window.innerWidth - width - 8)) + "px";
+}
 
 /** 返回可挂到任意容器的通用“我的颜色 + 多节点编辑器”。
  *  onApply 可以是异步函数；只有用户主动点击应用才更新目标设置。
  */
 /** 返回可挂到任意容器的通用“颜色库 + 多节点编辑器”。
  *  id 用来记住这个入口上次看的是纯色还是渐变；getPreview 返回设置页里还没保存的颜色库选项。
+ *  getCurrent（文字颜色、背景色、代码块标题颜色）：返回光标处或选区里的颜色列表（见 colors.js 的 colorsIn），
+ *  面板顶部多一行「当前颜色」；没有颜色时标 noneButton（「默认颜色」按钮），不再标上次用的颜色。
  */
-export function makeSharedColorTools({ id = "", getValue, onApply, defaultColor = "#d9822b", allowGradient = true, showPresets = true, compact = false, previewMode = "color", getPreview } = {}) {
+export function makeSharedColorTools({ id = "", getValue, getCurrent, noneButton, onApply, defaultColor = "#d9822b", allowGradient = true, showPresets = true, compact = false, previewMode = "color", getPreview } = {}) {
   const root = make("section", compact ? "shared-colors compact" : "shared-colors");
   const head = make("div", "uc-head");
   const heading = make("div", "uc-title", "颜色库");
@@ -356,7 +409,10 @@ export function makeSharedColorTools({ id = "", getValue, onApply, defaultColor 
   apply.type = "button";
   footer.append(add, apply);
   editor.append(controls, preview, stopList, footer);
-  root.append(head, buttons, actions, editor);
+  // 「当前颜色」一行（0.5.11），在「默认颜色」按钮下面
+  const currentRow = make("div", "uc-current");
+  currentRow.hidden = true;
+  root.append(...(getCurrent ? [currentRow] : []), head, buttons, actions, editor);
   let refreshPresets = () => {};
   const expand = (opened) => {
     buttons.classList.toggle("expanded", opened);
@@ -373,7 +429,17 @@ export function makeSharedColorTools({ id = "", getValue, onApply, defaultColor 
     more.setAttribute("aria-expanded", String(opened));
     refreshPresets();
   };
-  more.addEventListener("click", () => expand(!buttons.classList.contains("expanded")));
+  more.addEventListener("click", () => {
+    const opened = !buttons.classList.contains("expanded");
+    expand(opened);
+    // 展开时被标的色块不在看得见的地方，就把颜色库滚到它
+    const on = opened && buttons.querySelector(".uc-swatch.on");
+    if (!on) return;
+    const r = on.getBoundingClientRect();
+    const top = buttons.getBoundingClientRect().top + buttons.clientTop;
+    const bottom = top + buttons.clientHeight;
+    if (r.top < top || r.bottom > bottom) buttons.scrollTop += r.top + r.height / 2 - (top + bottom) / 2;
+  });
   expand(false);
   if (!showPresets) {
     head.hidden = true;
@@ -383,6 +449,102 @@ export function makeSharedColorTools({ id = "", getValue, onApply, defaultColor 
 
   let stops = [{ color: defaultColor, pos: 0 }];
   const current = () => tidyAccent(getValue?.() || "") || defaultColor;
+  // 面板里标哪个颜色：""（没有颜色）、null（选区里有多种颜色），或者规范写法的颜色。
+  // 没有 getCurrent 的入口（设置、笔记本、分组）照旧标 getValue 的颜色
+  const marked = () => {
+    if (!getCurrent) return current();
+    const colors = getCurrent();
+    if (colors.length > 1) return null;
+    return colors[0] ? tidyAccent(colors[0]) || colors[0] : "";
+  };
+  // 色块的样子：文字颜色是一个「A」（上色方式和正文里一样）加下面一条完整的色条（0.5.11），别的整块铺满
+  const paint = (swatch, color) => {
+    if (previewMode !== "text") {
+      swatch.style.background = color;
+      return;
+    }
+    swatch.classList.add("uc-text-swatch");
+    const letter = make("span", "uc-letter", "A");
+    letter.style.cssText = colorStyle(color);
+    const bar = make("span", "uc-bar");
+    bar.style.background = color;
+    swatch.append(letter, bar);
+  };
+  // 预览卡：设置里可以关掉（关掉时照旧用系统提示框），手机上不显示（长按用来编辑颜色）
+  const cardOn = () => prefs().color_hover_card !== false && document.documentElement.dataset.mobile !== "true";
+  const fillCard = (el, color, editable) => {
+    const { name, kind } = describe(color);
+    const head = make("div", "uc-card-head");
+    // 设置里关掉了渐变和材质的名字时只显示类别
+    if (!parseAccent(color)?.to || prefs().gradient_names !== false) head.append(make("b", "", name));
+    head.append(make("span", "", kind));
+    const bar = make("div", "uc-card-bar");
+    bar.style.background = color;
+    const parts = [head, bar];
+    // 文字颜色和背景色：在编辑区的底色上，和正文里一样上色
+    if (previewMode === "text" || previewMode === "background") {
+      const sample = make("div", "uc-card-sample");
+      const text = make("span", "", "示例文字 Sample");
+      if (previewMode === "text") text.style.cssText = colorStyle(color);
+      else {
+        text.dataset.bg = color;
+        text.style.setProperty("--mark-bg", color);
+      }
+      sample.append(text);
+      parts.push(sample);
+    }
+    const hint = make("div", "uc-card-hint");
+    if (previewMode === "text" && lightText(color) && document.documentElement.dataset.theme !== "dark") {
+      hint.append(make("div", "uc-card-warn", "浅色背景下可能看不清"));
+    }
+    if (editable) hint.append("单击使用 · 双击编辑");
+    if (hint.childNodes.length) parts.push(hint);
+    el.replaceChildren(...parts);
+  };
+  const hoverCard = (swatch, color, editable) => {
+    const fill = (el) => fillCard(el, color, editable);
+    swatch.addEventListener("pointerenter", (e) => {
+      if (e.pointerType !== "mouse" || !cardOn()) return;
+      clearTimeout(card.showTimer);
+      clearTimeout(card.hideTimer);
+      // 卡片已经显示着（从一个色块挪到另一个），马上换过去
+      if (card.el && !card.el.hidden) showCard(swatch, fill);
+      else card.showTimer = setTimeout(() => showCard(swatch, fill), 350);
+    });
+    swatch.addEventListener("pointerleave", () => {
+      clearTimeout(card.showTimer);
+      if (card.anchor === swatch) card.hideTimer = setTimeout(hideCard, 100);
+    });
+    swatch.addEventListener("focus", () => { if (cardOn() && swatch.matches(":focus-visible")) showCard(swatch, fill); });
+    swatch.addEventListener("blur", () => { if (card.anchor === swatch) hideCard(); });
+    swatch.addEventListener("click", hideCard);
+  };
+  // 「当前颜色」一行：一种颜色显示色块、名字和类别（库里没有就说不在颜色库里），多种颜色只显示文字，
+  // 没有颜色时不显示，改标「默认颜色」按钮
+  const paintCurrent = (value) => {
+    if (noneButton) markCurrent(noneButton, value === "");
+    currentRow.hidden = value === "";
+    const parts = [];
+    if (value === null) parts.push(make("span", "uc-current-label", "当前颜色"), make("span", "uc-current-name", "多种颜色"));
+    else if (value) {
+      // 用库里的那一个（材质要按材质色库认类别）
+      const saved = allColors().find((color) => tidyAccent(color) === value) ?? null;
+      const color = saved ?? value;
+      const { name, kind } = describe(color);
+      const swatch = make("button", "uc-swatch" + (parseAccent(color)?.to ? " gradient" : ""));
+      swatch.type = "button";
+      paint(swatch, color);
+      markCurrent(swatch, true);
+      swatch.setAttribute("aria-label", "重新应用当前颜色 " + name);
+      swatch.title = cardOn() ? "" : "重新应用当前颜色 " + name;
+      swatch.addEventListener("click", () => void Promise.resolve(onApply(color)).catch((e) => toast(String(e))));
+      hoverCard(swatch, color, false);
+      const text = make("span", "uc-current-text");
+      text.append(make("span", "uc-current-name", name), make("span", "uc-current-kind", saved ? kind : "不在颜色库里"));
+      parts.push(make("span", "uc-current-label", "当前颜色"), swatch, text);
+    }
+    currentRow.replaceChildren(...parts);
+  };
   const startEditing = (from = current()) => {
     const parsed = parseAccent(from) || parseAccent(defaultColor);
     mode.value = parsed?.to && allowGradient ? "gradient" : "solid";
@@ -456,6 +618,8 @@ export function makeSharedColorTools({ id = "", getValue, onApply, defaultColor 
     const focusMore = active === more;
     buttons.replaceChildren();
     const p = prefs();
+    const shown = marked();
+    const plainTips = !cardOn();
     const presets = allColors();
     const materials = materialPresets();
     const kindIn = (color) => kindOf(color, materials);
@@ -555,23 +719,17 @@ export function makeSharedColorTools({ id = "", getValue, onApply, defaultColor 
         const swatch = make("button", "uc-swatch" + (parsed.to ? " gradient" : ""));
         swatch.dataset.color = color;
         swatch.type = "button";
-        swatch.classList.toggle("on", color === current());
+        paint(swatch, color);
+        markCurrent(swatch, !!shown && tidyAccent(color) === shown);
         const name = parsed.to && p.gradient_names !== false ? gradientName(color) : "";
-        swatch.title = "使用 " + (name ? KIND_NAME[kindIn(color)] + "「" + name + "」" : color);
-        swatch.setAttribute("aria-label", "使用保存的颜色 " + (name ? name + " " : "") + color);
-        if (previewMode === "text") {
-          swatch.classList.add("uc-text-swatch");
-          swatch.textContent = "A";
-          if (parsed.to) swatch.style.setProperty("--uc-text-gradient", color);
-          else swatch.style.color = color;
-          if (lightText(color)) {
-            swatch.title += "（浅色主题下文字对比度较低）";
-            swatch.dataset.contrastWarning = "light-text";
-          }
-        } else {
-          swatch.style.background = color;
-          if (previewMode === "background") swatch.title += "（深色背景可能影响文字对比度）";
-        }
+        const warn = previewMode === "text" && lightText(color);
+        if (warn) swatch.dataset.contrastWarning = "light-text";
+        swatch.setAttribute("aria-label", "使用保存的颜色 " + (name ? name + " " : "") + color + (warn ? "（浅色主题下文字对比度较低）" : ""));
+        // 有预览卡时不用系统提示框，免得两个叠在一起（空的 title 也挡住外面「拖动排序」的提示）
+        swatch.title = plainTips ? "使用 " + (name ? KIND_NAME[kindIn(color)] + "「" + name + "」" : color) +
+          (warn ? "（浅色主题下文字对比度较低）" : previewMode === "background" ? "（深色背景可能影响文字对比度）" : "") +
+          "；双击或右键编辑，F2 键也可编辑" : "";
+        hoverCard(swatch, color, true);
         swatch.addEventListener("click", () => void Promise.resolve(onApply(color)).catch((e) => toast(String(e))));
         swatch.addEventListener("keydown", (e) => {
           if (!e.shiftKey || (e.key !== "ArrowLeft" && e.key !== "ArrowRight")) return;
@@ -587,6 +745,7 @@ export function makeSharedColorTools({ id = "", getValue, onApply, defaultColor 
             .catch((err) => toast(String(err)));
         });
         wrap.addEventListener("dragstart", (e) => {
+          hideCard();
           draggingColor = color;
           e.dataTransfer.effectAllowed = "move";
           e.dataTransfer.setData("text/plain", color);
@@ -602,7 +761,6 @@ export function makeSharedColorTools({ id = "", getValue, onApply, defaultColor 
           e.preventDefault();
           dropAt(draggingColor, section, color);
         });
-        swatch.title += "；双击或右键编辑，F2 键也可编辑";
         const editColor = () => {
           if (!buttons.classList.contains("expanded")) expand(true);
           openEditor(color, color);
@@ -666,6 +824,9 @@ export function makeSharedColorTools({ id = "", getValue, onApply, defaultColor 
     });
     buttons.append(more);
     more.hidden = !showPresets;
+    if (getCurrent) paintCurrent(shown);
+    // 色块重画了，卡片原来指着的那个已经不在了
+    if (card.anchor && !card.anchor.isConnected) hideCard();
     if (focusMore) more.focus();
     else if (focusColor) [...buttons.querySelectorAll(".uc-swatch")]
       .find((swatch) => swatch.dataset.color === focusColor)?.focus();

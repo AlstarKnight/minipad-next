@@ -3287,3 +3287,29 @@ test("0.5.10: tapping below the text while editing adds blank lines down to the 
     assert.deepEqual(errors, []);
   } finally { await context.close(); }
 });
+
+test("0.5.11: phone color palettes show the letter-and-bar swatches and the current color, without a preview card", async () => {
+  const { context, page, errors } = await open();
+  try {
+    await page.locator(".ProseMirror p", { hasText: "第一段" }).click();
+    await page.keyboard.press("End");
+    await page.keyboard.press("Shift+Home");
+    await page.click('#format-bar button[data-cmd="color"]');
+    const pop = page.locator(".fb-pop");
+    await pop.waitFor({ state: "visible" });
+    assert.equal(await pop.locator(".fb-none.on").count(), 1, "no color yet: 默认颜色 is marked");
+    assert.equal(await pop.locator(".uc-current").isHidden(), true);
+    const red = pop.locator('.uc-presets .uc-swatch[data-color="#e5484d"]');
+    assert.deepEqual(await red.evaluate((el) => [el.querySelector(".uc-letter")?.textContent, !!el.querySelector(".uc-bar")]), ["A", true]);
+    await red.hover();
+    await page.waitForTimeout(500);
+    assert.equal(await page.locator(".uc-card:not([hidden])").count(), 0, "no preview card on the phone");
+    await red.click();
+    await page.waitForFunction(() => window.__mobileTest.disk[0].notes[0].content.includes('<span style="color: #e5484d">第一段</span>'));
+    await page.click('#format-bar button[data-cmd="color"]');
+    await pop.waitFor({ state: "visible" });
+    assert.equal(await pop.locator(".uc-current").textContent(), "当前颜色A#E5484D纯色");
+    assert.equal(await pop.locator(".uc-presets .uc-swatch.on").getAttribute("data-color"), "#e5484d");
+    assert.deepEqual(errors, []);
+  } finally { await context.close(); }
+});

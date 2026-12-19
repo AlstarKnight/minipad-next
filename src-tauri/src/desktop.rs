@@ -142,6 +142,8 @@ pub struct Settings {
     gradient_shape: String,
     /// 鼠标停在渐变色块上时显示它的名字
     gradient_names: bool,
+    /// 鼠标停在色块上时显示颜色预览卡(0.5.11,见 sharedcolors.js);关掉时用系统提示框
+    color_hover_card: bool,
     /// 活跃标签的高亮:line 顶部线条、fill 整个标签、border 整圈边框
     tab_style: String,
     font_size: u32,
@@ -446,6 +448,7 @@ impl Default for Settings {
             color_open_tab: "remember".into(),
             gradient_shape: "square".into(),
             gradient_names: true,
+            color_hover_card: true,
             tab_style: "line".into(),
             font_size: 14,
             notes_dir: String::new(),
@@ -4220,6 +4223,7 @@ mod tests {
         assert!(s.code_line_numbers);
         assert!(s.code_lang_menu);
         assert!(s.code_title_color);
+        assert!(s.color_hover_card);
         assert!(s.update_check);
         assert_eq!(s.date_format, DEFAULT_DATE_FORMAT);
         assert_eq!(s.hotkey, "Ctrl+Alt+M");

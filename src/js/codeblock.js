@@ -161,6 +161,8 @@ const titleColorMenu = {
     const shared = makeSharedColorTools({
       id: "text_color",
       getValue: () => owner.node.attrs.title_color || "#d9822b",
+      getCurrent: () => (owner.node.attrs.title_color ? [owner.node.attrs.title_color] : []),
+      noneButton: clear,
       onApply: pick,
       previewMode: "text",
     });

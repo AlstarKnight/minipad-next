@@ -525,7 +525,7 @@ describe("notebook manager and window movement", () => {
     assert.equal(await h.mockFile("工作", "文档"), "work", "no note files changed");
   });
 
-  ui("custom two-color gradient can be saved; selected swatches use a light theme outline", {
+  ui("custom two-color gradient can be saved; selected swatches get an accent ring in the light theme", {
     seed: seed({ "": { 首页: "welcome" }, 设计: { 草稿: "notes" } }),
   }, async (h) => {
     const { p } = h;
@@ -535,12 +535,14 @@ describe("notebook manager and window movement", () => {
     await expandLibrary(p, "#bm-details .shared-colors");
     const solid = p.locator('#bm-details .uc-swatch[data-color="#3b82f6"]');
     await solid.click();
-    const outline = await solid.evaluate((el) => {
+    // 0.5.11：选中的色块不再用 1px 的 outline，改成留 2px 空隙的强调色圈（box-shadow）加小勾
+    const ring = await solid.evaluate((el) => {
       const style = getComputedStyle(el);
-      return { outline: style.outlineWidth, border: style.borderTopWidth };
+      return { outline: style.outlineStyle, shadow: style.boxShadow, border: style.borderTopWidth };
     });
-    assert.equal(outline.outline, "1px", "thin selection outline");
-    assert.equal(outline.border, "1px", "thin swatch border");
+    assert.equal(ring.outline, "none", "no selection outline");
+    assert.match(ring.shadow, /0px 0px 0px 4px$/, "accent ring");
+    assert.equal(ring.border, "1px", "thin swatch border");
     await expandLibrary(p, "#bm-details .shared-colors");
     const editor = p.locator("#bm-details .shared-colors");
     await editor.locator(".uc-actions button").first().click();
@@ -3067,7 +3069,8 @@ describe("v0.3.5 remaining color UX details", () => {
     await expandLibrary(p, ".fb-pop .shared-colors");
     const pale = p.locator('.fb-pop .uc-swatch[data-color="#fbe9a6"]');
     assert.equal(await pale.getAttribute("data-contrast-warning"), "light-text");
-    assert.match(await pale.getAttribute("title"), /对比度/);
+    // 0.5.11:提示挪进预览卡(见 0.5.11 的测试),读屏的 aria-label 里还有
+    assert.match(await pale.getAttribute("aria-label"), /对比度/);
     assert.equal(await pale.textContent(), "A");
     const dark = p.locator('.fb-pop .uc-swatch[data-color="#e5484d"]');
     assert.equal(await dark.getAttribute("data-contrast-warning"), null);
@@ -3633,7 +3636,7 @@ describe("v0.3.5 editable color library", () => {
 });
 
 describe("v0.3.4 picker regressions", () => {
-  ui("positioned accents keep CSS gradient positions and a subtle selected swatch", {
+  ui("positioned accents keep CSS gradient positions and a ringed selected swatch", {
     seed: { ...seed({ "": { 页: "文字" } }), settings: { ...SETTINGS, accent: "linear-gradient(90deg, #112233 0%, #445566 21%, #778899 100%)" } },
   }, async ({ p }) => {
     assert.equal(await p.evaluate(() => document.documentElement.style.getPropertyValue("--accent-grad")), "linear-gradient(90deg, #112233 0%, #445566 21%, #778899 100%)");
@@ -3657,7 +3660,11 @@ describe("v0.3.4 picker regressions", () => {
     await expandLibrary(p, "#set-accent + .shared-colors");
     await showKind(p, "#set-accent + .shared-colors", "solid"); // 当前是渐变主题色，打开时停在渐变
     await p.click('#set-accent + .shared-colors .uc-swatch[data-color="#3b82f6"]');
-    assert.equal(await p.$eval("#set-accent + .shared-colors .uc-swatch.on", (el) => getComputedStyle(el).outlineWidth), "1px");
+    // 0.5.11:当前颜色是强调色的粗圈加右上角的小勾
+    const on = p.locator("#set-accent + .shared-colors .uc-swatch.on");
+    assert.equal(await on.getAttribute("data-color"), "#3b82f6");
+    assert.match(await on.evaluate((el) => getComputedStyle(el).boxShadow), /0px 0px 0px 4px$/);
+    assert.ok(await on.locator(".uc-check svg").isVisible());
   });
 
   ui("shared swatches and small delete buttons fit inside group and format popup menus", {
@@ -5984,8 +5991,9 @@ describe("0.3.11: quick colors keep their place in the library", () => {
     assert.equal(s.quick_colors.length, 9, "1 solid, 4 default gradients, 4 materials");
   });
 
+  // 0.5.11 起默认用预览卡显示名字;关掉预览卡时照旧是系统提示框
   ui("gradient swatches can be bars or circles, and their names show on hover", {
-    seed: { ...seed({ "": { 页: "文字" } }), settings: { ...SETTINGS, accent: "#3b82f6", material_library: null } },
+    seed: { ...seed({ "": { 页: "文字" } }), settings: { ...SETTINGS, accent: "#3b82f6", material_library: null, color_hover_card: false } },
   }, async (h) => {
     const { p } = h;
     const root = "#set-accent + .shared-colors";
@@ -6567,8 +6575,8 @@ describe("0.4.3: code block title colors", () => {
 
     menu = await pick(h);
     await menu.locator('.uc-kind[data-kind="gradient"]').click();
-    const gradient = await menu.locator(".uc-swatch").first().getAttribute("data-color");
-    await menu.locator(".uc-swatch").first().click();
+    const gradient = await menu.locator(".uc-presets .uc-swatch").first().getAttribute("data-color");
+    await menu.locator(".uc-presets .uc-swatch").first().click();
     await until(h.editor, "```js 示例 [minipad-title-color " + gradient + "]\nconst a = 1;\n```", "gradients too");
     assert.match(await title.getAttribute("style"), /background-clip: text/);
     await p.evaluate(() => window.__minipad.flush());
@@ -8970,5 +8978,311 @@ describe("0.5.10 editor", () => {
     await until(() => slashOpen(p), true);
     const ids = await slashIds(p);
     assert.ok(ids.includes("table") && !ids.includes("image") && !ids.includes("file"), ids.join());
+  });
+});
+
+// ---------- 0.5.11:颜色库色块看得出真实效果,面板标出当前颜色,悬停出预览卡 ----------
+describe("0.5.11 color swatches", () => {
+  const LASER = "linear-gradient(135deg, #ff9a9e 0%, #fad0c4 20%, #a1c4fd 40%, #c2e9fb 60%, #d4fc79 80%, #fbc2eb 100%)";
+  const laserText = (text) => `<span style="color: #ff9a9e; background-image: ${LASER}; -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent">${text}</span>`;
+  // 用默认的材质色库(旧测试把它清空了)
+  const settings = { ...SETTINGS, material_library: null };
+  const palette = ".fb-pop .shared-colors";
+  const openColors = async (p, cmd = "color") => {
+    await p.click(`#format-bar [data-cmd="${cmd}"]`);
+    await p.locator(palette).waitFor();
+  };
+  // 点在编辑区里 text 的第 offset 个字的左边
+  const caretAt = async (p, text, offset = 1) => {
+    const box = await p.evaluate(([text, offset]) => {
+      const walker = document.createTreeWalker(document.querySelector("#editor .ProseMirror"), NodeFilter.SHOW_TEXT);
+      for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+        const i = n.data.indexOf(text);
+        if (i < 0) continue;
+        const range = document.createRange();
+        range.setStart(n, i + offset);
+        range.setEnd(n, i + offset + 1);
+        const r = range.getBoundingClientRect();
+        return { x: r.left + 1, y: r.top + r.height / 2 };
+      }
+      return null;
+    }, [text, offset]);
+    await p.mouse.click(box.x, box.y);
+  };
+  // 面板顶部「当前颜色」一行的文字(不显示时是 null);快捷栏和颜色库里被标的色块
+  const currentRow = (p) => p.$eval(".fb-pop", (pop) => {
+    const row = pop.querySelector(".uc-current");
+    return row && !row.hidden ? row.textContent : null;
+  });
+  const marked = (p) => p.$$eval(".fb-pop .uc-presets .uc-swatch.on", (els) => els.map((e) => e.dataset.color));
+  const stops = (background) => (background.match(/rgb\(/g) || []).length;
+
+  ui("text color swatches are an A plus a bar with the whole color; background swatches stay filled", {
+    seed: { ...seed({ "": { 页: "文字" } }), settings },
+  }, async ({ p }) => {
+    await openColors(p);
+    await showKind(p, palette, "material");
+    const look = await p.locator(`${palette} .uc-swatch[data-color="${LASER}"]`).evaluate((el) => {
+      const box = el.getBoundingClientRect();
+      const letter = el.querySelector(".uc-letter");
+      const bar = el.querySelector(".uc-bar");
+      const a = letter.getBoundingClientRect();
+      const b = bar.getBoundingClientRect();
+      return {
+        size: [Math.round(box.width), Math.round(box.height)],
+        letter: [letter.textContent, getComputedStyle(letter).fontSize, getComputedStyle(letter).fontWeight, getComputedStyle(letter).backgroundClip],
+        centred: Math.abs((a.left + a.right) / 2 - (box.left + box.right) / 2) < 1.5,
+        top: Math.round(a.top - box.top),
+        bar: [Math.round(b.left - box.left), Math.round(box.right - b.right), Math.round(box.bottom - b.bottom), Math.round(b.height)],
+        background: getComputedStyle(bar).backgroundImage,
+      };
+    });
+    assert.deepEqual(look.size, [27, 25], "same size as before");
+    assert.deepEqual(look.letter, ["A", "13px", "800", "text"], "the letter is colored like real text");
+    assert.ok(look.centred, "the letter is centred");
+    assert.equal(look.top, 2, "1px border + 1px from the top");
+    assert.deepEqual(look.bar, [5, 5, 4, 4], "a 4px bar, 4px from the sides and 3px from the bottom inside the 1px border");
+    assert.equal(stops(look.background), 6, "the bar shows all six colors of 镭射");
+    await showKind(p, palette, "solid");
+    assert.equal(await p.locator(`${palette} .uc-swatch[data-color="#3b82f6"] .uc-letter`).evaluate((el) => getComputedStyle(el).color), "rgb(59, 130, 246)");
+    // 背景色:整块铺满,没有字母
+    await p.keyboard.press("Escape");
+    await openColors(p, "bg");
+    const bg = p.locator(`${palette} .uc-swatch[data-color="#3b82f6"]`);
+    assert.equal(await bg.locator(".uc-letter").count(), 0);
+    assert.equal(await bg.evaluate((el) => getComputedStyle(el).backgroundColor), "rgb(59, 130, 246)");
+  });
+
+  ui("the palette names the color at the caret even when that kind is not shown, and rings and checks it", {
+    seed: { ...seed({ "": { 页: "开头 " + laserText("镭射字") + " 普通字" } }), settings },
+  }, async (h) => {
+    const { p } = h;
+    // 上次看的是纯色:镭射不在这一类里,以前就什么都没标
+    await p.evaluate(() => localStorage.setItem("minipad.color-tab.text_color", "solid"));
+    await caretAt(p, "镭射字");
+    await openColors(p);
+    assert.equal(await currentRow(p), "当前颜色A镭射材质色");
+    assert.deepEqual(await marked(p), [], "nothing among the solid colors");
+    const row = p.locator(".fb-pop .uc-current .uc-swatch");
+    assert.ok(await row.evaluate((el) => el.classList.contains("on") && !!el.querySelector(".uc-check")), "the row's swatch is ringed and checked");
+    assert.equal(await p.locator(".fb-pop .fb-none.on").count(), 0);
+    await showKind(p, palette, "material");
+    assert.deepEqual(await marked(p), [LASER], "the library swatch is marked too");
+    const on = p.locator(`${palette} .uc-presets .uc-swatch.on`);
+    assert.match(await on.evaluate((el) => getComputedStyle(el).boxShadow), /0px 0px 0px 2px, .*0px 0px 0px 4px$/, "a 2px gap and a 4px ring");
+    assert.ok(await on.locator(".uc-check svg").isVisible(), "and a check");
+    // 悬停时不变
+    await on.hover();
+    assert.match(await on.evaluate((el) => getComputedStyle(el).boxShadow), /0px 0px 0px 4px$/);
+    // 点「当前颜色」一行的色块:重新应用这个颜色
+    await row.click();
+    assert.ok(await p.isHidden(".fb-pop"));
+    assert.equal(await h.editor(), "开头 " + laserText("镭射字") + " 普通字");
+  });
+
+  ui("hover and keyboard focus rings are neutral grey, not the accent", {
+    seed: { ...seed({ "": { 页: "文字" } }), settings },
+  }, async ({ p }) => {
+    await openColors(p);
+    const swatch = p.locator(`${palette} .uc-swatch[data-color="#3b82f6"]`);
+    const ring = async () => swatch.evaluate((el) => [getComputedStyle(el).boxShadow, getComputedStyle(el).outlineStyle]);
+    await swatch.hover();
+    const [shadow, outline] = await ring();
+    assert.match(shadow, /0px 0px 0px 1px, .*0px 0px 0px 2px$/, "1px gap and a 2px ring");
+    assert.ok(!shadow.includes("rgb(217, 130, 43)"), "not the orange accent");
+    assert.equal(outline, "none");
+    await p.mouse.move(400, 500);
+    await p.keyboard.press("ArrowRight");
+    await swatch.focus();
+    assert.deepEqual(await ring(), [shadow, "none"], "keyboard focus looks the same");
+  });
+
+  ui("with no color at the caret, 默认颜色 / 无背景 are marked, not the last color used", {
+    seed: { ...seed({ "": { 页: "红字 普通字" } }), settings },
+  }, async (h) => {
+    const { p } = h;
+    await caretAt(p, "红字", 0);
+    await p.keyboard.press("Shift+ArrowRight");
+    await p.keyboard.press("Shift+ArrowRight");
+    await until(h.selection, "红字");
+    await openColors(p);
+    await p.click(`${palette} .uc-swatch[data-color="#e5484d"]`);
+    await until(h.editor, '<span style="color: #e5484d">红字</span> 普通字', "the color button now remembers red");
+    await caretAt(p, "普通字");
+    await openColors(p);
+    assert.ok(await p.locator(".fb-pop .fb-none.on .uc-check").isVisible(), "默认颜色 is ringed and checked");
+    assert.match(await p.locator(".fb-pop .fb-none").evaluate((el) => getComputedStyle(el).boxShadow), /0px 0px 0px 4px$/);
+    assert.equal(await currentRow(p), null, "no 当前颜色 row");
+    assert.deepEqual(await marked(p), [], "red (used last) and orange (the default) are not marked");
+    await p.keyboard.press("Escape");
+    await openColors(p, "bg");
+    assert.equal(await p.textContent(".fb-pop .fb-none.on"), "无背景");
+  });
+
+  ui("a color outside the library shows its value, spellings are compared tidied, and a mixed selection says so", {
+    seed: { ...seed({ "": { 页: '<span style="color: #2a9d8f">青字</span> <span style="color: #3B82F6">蓝字</span> <span style="color: rgb(42, 157, 143)">绿字</span> 普通' } }), settings },
+  }, async (h) => {
+    const { p } = h;
+    await caretAt(p, "青字");
+    await openColors(p);
+    assert.equal(await currentRow(p), "当前颜色A#2A9D8F不在颜色库里");
+    assert.deepEqual(await marked(p), []);
+    await p.keyboard.press("Escape");
+    // 大写的写法也认得出是库里的蓝色
+    await caretAt(p, "蓝字");
+    await openColors(p);
+    assert.equal(await currentRow(p), "当前颜色A#3B82F6纯色");
+    assert.deepEqual(await marked(p), ["#3b82f6"]);
+    await p.keyboard.press("Escape");
+    // rgb() 的写法:以前会把默认的橙色标成当前颜色
+    await caretAt(p, "绿字");
+    await openColors(p);
+    assert.equal(await currentRow(p), "当前颜色ARGB(42, 157, 143)不在颜色库里");
+    assert.deepEqual(await marked(p), []);
+    await p.keyboard.press("Escape");
+    // 选区里有几种颜色(没上色的字也算一种)
+    await caretAt(p, "蓝字");
+    await p.keyboard.press("Shift+End");
+    await openColors(p);
+    assert.equal(await currentRow(p), "当前颜色多种颜色");
+    assert.equal(await p.locator(".fb-pop .uc-current .uc-swatch").count(), 0, "no swatch");
+    assert.deepEqual(await marked(p), []);
+    assert.equal(await p.locator(".fb-pop .fb-none.on").count(), 0);
+  });
+
+  ui("the code block title palette shows the title color too, and 默认颜色 when it has none", {
+    seed: { ...seed({ "": { 页: "```js 有色 [minipad-title-color #e5484d]\na\n```\n\n```js 无色\nb\n```" } }), settings },
+  }, async ({ p }) => {
+    const open = async (i) => {
+      const block = p.locator("#editor .codeblock").nth(i);
+      await block.hover();
+      await block.locator(".cb-title-color").click();
+      const menu = p.locator(".cb-title-color-menu");
+      await menu.waitFor();
+      return menu;
+    };
+    let menu = await open(0);
+    assert.equal(await menu.locator(".uc-current").textContent(), "当前颜色A#E5484D纯色");
+    assert.deepEqual(await menu.locator(".uc-presets .uc-swatch.on").evaluateAll((els) => els.map((e) => e.dataset.color)), ["#e5484d"]);
+    assert.equal(await menu.locator(".fb-none.on").count(), 0);
+    await p.keyboard.press("Escape");
+    await menu.waitFor({ state: "hidden" });
+    menu = await open(1);
+    assert.ok(await menu.locator(".uc-current").isHidden());
+    assert.ok(await menu.locator(".fb-none.on .uc-check").isVisible());
+    assert.equal(await menu.locator(".uc-presets .uc-swatch.on").count(), 0, "not the default orange");
+  });
+
+  ui("opening the library scrolls to the marked color", {
+    seed: (() => {
+      const solids = Array.from({ length: 40 }, (_, i) => "#" + (0x102030 + i * 0x010101).toString(16));
+      return { ...seed({ "": { 页: `<span style="color: ${solids[39]}">字</span>` } }),
+        settings: { ...settings, color_library: solids, quick_colors: solids.slice(0, 5) } };
+    })(),
+  }, async ({ p }) => {
+    await caretAt(p, "字", 0);
+    await openColors(p);
+    assert.equal(await currentRow(p), "当前颜色A#374757纯色");
+    await p.click(`${palette} .uc-more`);
+    const view = await p.$eval(`${palette} .uc-presets`, (list) => {
+      const on = list.querySelector(".uc-swatch.on").getBoundingClientRect();
+      const box = list.getBoundingClientRect();
+      return { scrolled: list.scrollTop > 0, inside: on.top >= box.top && on.bottom <= box.bottom };
+    });
+    assert.deepEqual(view, { scrolled: true, inside: true });
+  });
+
+  ui("hovering a swatch shows a preview card after a pause; keyboard focus shows it at once; leaving, clicking or Esc hides it", {
+    seed: { ...seed({ "": { 页: "文字" } }), settings },
+  }, async (h) => {
+    const { p } = h;
+    await openColors(p);
+    await showKind(p, palette, "material");
+    const swatch = p.locator(`${palette} .uc-swatch[data-color="${LASER}"]`);
+    assert.equal(await swatch.getAttribute("title"), "", "no system tooltip on top of the card");
+    assert.match(await swatch.getAttribute("aria-label"), /镭射/);
+    await swatch.evaluate((el) => el.addEventListener("pointerenter", () => { window.__entered = performance.now(); }));
+    await swatch.hover();
+    const early = await p.evaluate(() => ({ after: performance.now() - window.__entered, shown: !!document.querySelector(".uc-card:not([hidden])") }));
+    if (early.after < 300) assert.equal(early.shown, false, "not before the pause");
+    const card = p.locator(".uc-card");
+    await card.waitFor();
+    const look = await card.evaluate((el) => {
+      const sample = el.querySelector(".uc-card-sample span");
+      return {
+        width: el.getBoundingClientRect().width,
+        head: el.querySelector(".uc-card-head").textContent,
+        bar: getComputedStyle(el.querySelector(".uc-card-bar")).backgroundImage,
+        sample: [sample.textContent, getComputedStyle(sample).backgroundClip, getComputedStyle(sample).fontSize],
+        hint: el.querySelector(".uc-card-hint").textContent,
+        warn: getComputedStyle(el.querySelector(".uc-card-warn")).color,
+        pointer: getComputedStyle(el).pointerEvents,
+      };
+    });
+    assert.equal(look.width, 196);
+    assert.equal(look.head, "镭射材质色", "name and kind");
+    assert.equal(stops(look.bar), 6, "the whole material");
+    assert.deepEqual(look.sample, ["示例文字 Sample", "text", "17px"], "real gradient text");
+    assert.equal(look.hint, "浅色背景下可能看不清单击使用 · 双击编辑", "the light text warning moved into the card");
+    assert.equal(look.warn, "rgb(192, 57, 43)", "in the danger color");
+    assert.equal(look.pointer, "none");
+    const [s, c] = await Promise.all([swatch.boundingBox(), card.boundingBox()]);
+    assert.ok(Math.abs(c.y - (s.y + s.height + 6)) <= 1 || Math.abs(c.y + c.height + 6 - s.y) <= 1, "6px below (or above) the swatch");
+    assert.ok(c.x >= 8 && c.x + c.width <= 440 - 8, "inside the window");
+    // 挪到别的地方:收起
+    await p.mouse.move(400, 500);
+    await until(() => card.isVisible(), false, "leaving hides the card");
+    // 键盘聚焦:马上出现;Esc 收起
+    await p.keyboard.press("ArrowRight");
+    assert.equal(await swatch.evaluate((el) => { el.focus(); return !!document.querySelector(".uc-card:not([hidden])"); }), true, "at once on keyboard focus");
+    await p.keyboard.press("Escape");
+    assert.equal(await card.isVisible(), false, "Esc hides it");
+    // 点色块:收起
+    await openColors(p);
+    await showKind(p, palette, "material");
+    await swatch.hover();
+    await card.waitFor();
+    await swatch.click();
+    assert.equal(await card.isVisible(), false, "clicking hides it");
+    assert.equal(await h.editor(), "文字", "nothing was selected, so the text is unchanged");
+  });
+
+  ui("background cards show a real highlight; names can be off; the card can be turned off in Settings → 外观", {
+    seed: { ...seed({ "": { 页: "文字" } }), settings },
+  }, async (h) => {
+    const { p } = h;
+    await openColors(p, "bg");
+    await p.locator(`${palette} .uc-swatch[data-color="#3b82f6"]`).hover();
+    const card = p.locator(".uc-card");
+    await card.waitFor();
+    const sample = card.locator(".uc-card-sample span");
+    assert.equal(await sample.evaluate((el) => getComputedStyle(el).backgroundColor), "rgb(59, 130, 246)", "highlighted like in the editor");
+    assert.equal(await card.locator(".uc-card-head").textContent(), "#3B82F6纯色");
+    assert.equal(await card.locator(".uc-card-warn").count(), 0);
+    await p.keyboard.press("Escape");
+    await p.click("#btn-settings");
+    await settingsPage(p, "look");
+    const first = p.locator("#set-accent + .shared-colors .uc-preset:visible .uc-swatch").first();
+    assert.equal(await first.getAttribute("title"), "");
+    assert.ok(await p.isChecked("#set-color-hover-card"), "on by default");
+    // 关掉渐变和材质的名字:卡片只显示类别
+    await p.uncheck("#set-gradient-names");
+    await showKind(p, "#set-accent + .shared-colors", "gradient");
+    await first.hover();
+    await card.waitFor();
+    assert.equal(await card.locator(".uc-card-head").textContent(), "渐变色");
+    assert.equal(await card.locator(".uc-card-sample").count(), 0, "no text sample for plain colors");
+    // 关掉预览卡:系统提示框回来
+    await p.uncheck("#set-color-hover-card");
+    await until(() => first.getAttribute("title").then((t) => /^使用 /.test(t)), true, "tooltips come back right away");
+    await p.click("#set-save");
+    await until(() => p.isHidden("#settings"), true, "settings saved and closed");
+    assert.equal((await h.stored()).settings.color_hover_card, false);
+    await openColors(p);
+    const swatch = p.locator(`${palette} .uc-presets .uc-swatch`).first();
+    await swatch.hover();
+    await sleep(600);
+    assert.equal(await p.locator(".uc-card:not([hidden])").count(), 0, "no card");
+    assert.match(await swatch.getAttribute("title"), /^使用 /);
   });
 });
