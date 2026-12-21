@@ -575,6 +575,7 @@ pub fn save_page(
     if current.as_deref() == Some(content.as_bytes()) {
         return Ok(None);
     }
+    let previous = current.clone();
     let conflict = match (expected, current) {
         (Some(expected), Some(bytes)) => save_conflict_copy(
             &book_dir(root, book)?,
@@ -586,8 +587,160 @@ pub fn save_page(
         )?,
         _ => None,
     };
+    // 页面历史(0.5.14):盖掉之前把原来的内容留一份,同一页十分钟内最多留一份
+    if let Some(old) = &previous {
+        let _ = keep_history(&book_dir(root, book)?, name, old, false, SystemTime::now());
+    }
     write_atomic(&path, content).map_err(|e| format!("保存「{name}」失败:{e}"))?;
     Ok(conflict)
+}
+
+/// 页面历史(0.5.14)放在笔记本文件夹里的这个文件夹:每页一个子文件夹,里面每个版本一个 .md,
+/// 名字是留下它的时间。点开头,所以不算笔记本、不同步(见 syncer::should_sync),页面名单里也没有
+pub const HISTORY_DIR: &str = ".history";
+/// 每页最多留几个版本
+const HISTORY_KEEP: usize = 20;
+/// 自动保存一直在存,这么久之内只留一份
+const HISTORY_GAP: Duration = Duration::from_secs(10 * 60);
+
+fn history_dir(dir: &Path, name: &str) -> PathBuf {
+    dir.join(HISTORY_DIR).join(name)
+}
+
+/// 一页的历史版本文件,按名字(也就是时间)从旧到新
+fn history_files(dir: &Path, name: &str) -> Vec<PathBuf> {
+    let mut files: Vec<PathBuf> = fs::read_dir(history_dir(dir, name))
+        .map(|rd| {
+            rd.flatten()
+                .map(|e| e.path())
+                .filter(|p| p.extension().is_some_and(|x| x == NOTE_EXT))
+                .collect()
+        })
+        .unwrap_or_default();
+    files.sort();
+    files
+}
+
+/// 把 old(这一页被盖掉之前的内容)留一份。force 为 false 时,上一份留下还不到 HISTORY_GAP 就不留;
+/// 和最新那份一样时也不留。留完只保留最新的 HISTORY_KEEP 份
+fn keep_history(
+    dir: &Path,
+    name: &str,
+    old: &[u8],
+    force: bool,
+    now: SystemTime,
+) -> Result<(), String> {
+    let files = history_files(dir, name);
+    if let Some(last) = files.last() {
+        if fs::read(last).is_ok_and(|b| b == old) {
+            return Ok(());
+        }
+        let recent = fs::metadata(last)
+            .and_then(|m| m.modified())
+            .is_ok_and(|t| now.duration_since(t).unwrap_or_default() < HISTORY_GAP);
+        if recent && !force {
+            return Ok(());
+        }
+    }
+    let folder = history_dir(dir, name);
+    fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+    let stamp = chrono::DateTime::<chrono::Local>::from(now)
+        .format("%Y%m%d-%H%M%S")
+        .to_string();
+    // 名字后面带两位编号,同一秒里留了两份(比如恢复时)也按先后排:接着这一秒里最大的编号往下数
+    let prefix = format!("{stamp}-");
+    let n = files
+        .iter()
+        .filter_map(|p| {
+            p.file_stem()?
+                .to_str()?
+                .strip_prefix(&prefix)?
+                .parse::<u32>()
+                .ok()
+        })
+        .max()
+        .unwrap_or(0)
+        + 1;
+    let path = folder.join(format!("{stamp}-{n:02}.{NOTE_EXT}"));
+    fs::write(&path, old).map_err(|e| e.to_string())?;
+    let files = history_files(dir, name);
+    for stale in files.iter().take(files.len().saturating_sub(HISTORY_KEEP)) {
+        let _ = fs::remove_file(stale);
+    }
+    Ok(())
+}
+
+/// 历史里的一个版本:stamp 是它的名字(恢复、查看时用),saved 是留下它的时间(秒),preview 是开头一段
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct HistoryEntry {
+    pub stamp: String,
+    pub saved: u64,
+    pub size: u64,
+    pub preview: String,
+}
+
+/// 一页的历史版本,新的在前
+pub fn page_history(root: &Path, book: &str, name: &str) -> Result<Vec<HistoryEntry>, String> {
+    page_path(root, book, name)?;
+    let dir = book_dir(root, book)?;
+    let mut out = Vec::new();
+    for path in history_files(&dir, name).into_iter().rev() {
+        let Some(stamp) = path.file_stem().map(|s| s.to_string_lossy().to_string()) else {
+            continue;
+        };
+        let meta = fs::metadata(&path).ok();
+        let saved = meta
+            .as_ref()
+            .and_then(|m| m.modified().ok())
+            .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
+            .map_or(0, |d| d.as_secs());
+        let text = fs::read(&path).map(|b| decode_text(&b)).unwrap_or_default();
+        let preview: String = text
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .chars()
+            .take(80)
+            .collect();
+        out.push(HistoryEntry {
+            stamp,
+            saved,
+            size: meta.map_or(0, |m| m.len()),
+            preview,
+        });
+    }
+    Ok(out)
+}
+
+/// 历史版本的名字只能是留下它时起的那种(数字和 -),免得读到别处去
+fn history_path(root: &Path, book: &str, name: &str, stamp: &str) -> Result<PathBuf, String> {
+    page_path(root, book, name)?;
+    if stamp.is_empty() || !stamp.chars().all(|c| c.is_ascii_digit() || c == '-') {
+        return Err("历史版本的名字不对".into());
+    }
+    Ok(history_dir(&book_dir(root, book)?, name).join(format!("{stamp}.{NOTE_EXT}")))
+}
+
+/// 读一个历史版本的内容(电脑版点一个版本时先看看;手机上不用)
+#[cfg(any(desktop, test))]
+pub fn read_history(root: &Path, book: &str, name: &str, stamp: &str) -> Result<String, String> {
+    let bytes = fs::read(history_path(root, book, name, stamp)?)
+        .map_err(|e| format!("读不出这个历史版本:{e}"))?;
+    Ok(decode_text(&bytes))
+}
+
+/// 把一页恢复成历史里的一个版本。现在的内容先留一份(不管离上一份多久),恢复了也能再换回来
+pub fn restore_history(root: &Path, book: &str, name: &str, stamp: &str) -> Result<(), String> {
+    let version = fs::read(history_path(root, book, name, stamp)?)
+        .map_err(|e| format!("读不出这个历史版本:{e}"))?;
+    let path = page_path(root, book, name)?;
+    let dir = book_dir(root, book)?;
+    match fs::read(&path) {
+        Ok(current) => keep_history(&dir, name, &current, true, SystemTime::now())?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(format!("读不出「{name}」现在的内容，暂不恢复:{e}")),
+    }
+    write_atomic_bytes(&path, &version).map_err(|e| format!("恢复「{name}」失败:{e}"))
 }
 
 /// 读一页。文件里有认不出来的字节(可能已损坏)时内容照常读出来(那几处是 �),另外返回原因:
@@ -1893,6 +2046,65 @@ mod tests {
             .collect();
         v.sort();
         v
+    }
+
+    #[test]
+    fn saving_keeps_the_old_content_at_most_every_ten_minutes_and_twenty_versions() {
+        let root = temp_dir("history");
+        let save = |content: &str| save_page(&root, "", "周报", content, None, false, "s").unwrap();
+        fs::write(note_path(&root, "周报"), "第一版").unwrap();
+        save("第二版");
+        // 十分钟内又存了几次:不再留
+        save("第三版");
+        let history = page_history(&root, "", "周报").unwrap();
+        assert_eq!(history.len(), 1);
+        assert_eq!(
+            read_history(&root, "", "周报", &history[0].stamp).unwrap(),
+            "第一版"
+        );
+        assert_eq!(history[0].preview, "第一版");
+        // 过了十分钟(直接给 keep_history 一个以后的时间):再留一份;和最新那份一样的不留
+        let later = SystemTime::now() + HISTORY_GAP + Duration::from_secs(1);
+        keep_history(&root, "周报", "第三版".as_bytes(), false, later).unwrap();
+        keep_history(&root, "周报", "第三版".as_bytes(), true, later).unwrap();
+        assert_eq!(page_history(&root, "", "周报").unwrap().len(), 2);
+        // 最多 20 份,多了删最旧的
+        for i in 0..25 {
+            keep_history(&root, "周报", format!("v{i}").as_bytes(), true, later).unwrap();
+        }
+        let history = page_history(&root, "", "周报").unwrap();
+        assert_eq!(history.len(), HISTORY_KEEP);
+        assert_eq!(
+            read_history(&root, "", "周报", &history[0].stamp).unwrap(),
+            "v24"
+        );
+        // 历史文件夹不是笔记本,页面名单里也没有它
+        assert!(!list_books(&root)
+            .unwrap()
+            .iter()
+            .any(|b| b.starts_with('.')));
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn restoring_a_version_keeps_the_current_content_first() {
+        let root = temp_dir("history-restore");
+        fs::write(note_path(&root, "页"), "旧的").unwrap();
+        save_page(&root, "", "页", "新的", None, false, "s").unwrap();
+        let old = page_history(&root, "", "页").unwrap()[0].stamp.clone();
+        // 刚留过一份(不到十分钟),恢复时还是把现在的「新的」留下来
+        restore_history(&root, "", "页", &old).unwrap();
+        assert_eq!(fs::read_to_string(note_path(&root, "页")).unwrap(), "旧的");
+        let history = page_history(&root, "", "页").unwrap();
+        assert_eq!(history.len(), 2);
+        assert_eq!(
+            read_history(&root, "", "页", &history[0].stamp).unwrap(),
+            "新的"
+        );
+        // 名字不对的版本、带路径的页面名都读不了
+        assert!(read_history(&root, "", "页", "../页").is_err());
+        assert!(read_history(&root, "", "../页", &old).is_err());
+        fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

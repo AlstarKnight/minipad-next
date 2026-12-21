@@ -806,6 +806,7 @@ describe("notebooks", () => {
           ["pin", "固定标签"],
           ["move", "移到笔记本…"],
           ["mini-open", "在小窗中打开"],
+          ["history", "历史版本…"],
           ["delete", "删除页面"],
         ],
         "tab menu items",
@@ -5194,13 +5195,13 @@ describe("0.3.2: tab groups", () => {
   ui("groups: off by default, so the tab menu has no group items", { seed: books() }, async (h) => {
     const { p } = h;
     await p.click("#tabs .tab:nth-child(2)", { button: "right" });
-    assert.deepEqual(await menu(p), ["重命名", "固定标签", "移到笔记本…", "在小窗中打开", "删除页面"]);
+    assert.deepEqual(await menu(p), ["重命名", "固定标签", "移到笔记本…", "在小窗中打开", "历史版本…", "删除页面"]);
   });
 
   ui("groups: a tab goes into a new group, which gets a name and colour, folds, and is saved with the notebook", { seed: books({ tab_groups: true }) }, async (h) => {
     const { p } = h;
     await p.click("#tabs .tab:nth-child(2)", { button: "right" });
-    assert.deepEqual(await menu(p), ["重命名", "固定标签", "移到笔记本…", "添加到新分组", "在小窗中打开", "删除页面"]);
+    assert.deepEqual(await menu(p), ["重命名", "固定标签", "移到笔记本…", "添加到新分组", "在小窗中打开", "历史版本…", "删除页面"]);
     await p.click('#ctx button[data-act="group-new"]');
     assert.ok(await p.isVisible("#group-edit"), "the group settings open");
     assert.equal(await p.evaluate(() => document.activeElement.id), "ge-name");
@@ -5273,7 +5274,7 @@ describe("0.3.2: tab groups", () => {
     await p.click("#set-save");
     await until(() => strip(p), ["a", "b", "c", "d", "e"], "no groups shown");
     await p.click("#tabs .tab:nth-child(2)", { button: "right" });
-    assert.deepEqual(await menu(p), ["重命名", "固定标签", "移到笔记本…", "在小窗中打开", "删除页面"]);
+    assert.deepEqual(await menu(p), ["重命名", "固定标签", "移到笔记本…", "在小窗中打开", "历史版本…", "删除页面"]);
     await p.keyboard.press("Escape");
     await p.waitForTimeout(500);
     assert.equal((await stored(h)).groups.length, 1, "the group is still saved");
@@ -5630,6 +5631,45 @@ describe("0.3.10: trash, backup notes, import staging, quick switch, pinned tabs
     assert.ok(await p.isDisabled("#trash-empty"));
     await p.keyboard.press("Escape");
     await until(() => p.isHidden("#trash"), true, "Esc closes the trash");
+  });
+
+  ui("page history: saving keeps the old content; the tab menu lists versions, shows one, restores it after asking, and the content before the restore is kept too", { seed: seed({ "": { 首页: "第一版" } }) }, async (h) => {
+    const { p } = h;
+    await h.tabMenu("首页");
+    await p.click('#ctx button[data-act="history"]');
+    await p.locator("#history").waitFor();
+    assert.equal(await p.textContent("#history-title"), "「首页」的历史版本");
+    assert.equal(await p.getAttribute("#history-list", "data-empty"), "这一页还没有留下历史版本,改过保存以后就有了");
+    assert.equal(await p.locator("#history-list .trash-item").count(), 0);
+    await p.keyboard.press("Escape");
+    await until(() => p.isHidden("#history"), true, "Esc closes it");
+
+    await p.click("#editor");
+    await p.keyboard.press("Control+End");
+    await p.keyboard.type(",改过");
+    await until(() => h.mockFile("", "首页"), "第一版,改过", "saved");
+    await h.tabMenu("首页");
+    await p.click('#ctx button[data-act="history"]');
+    const rows = () => p.$$eval("#history-list .ti-preview", (els) => els.map((e) => e.textContent));
+    await until(rows, ["第一版"], "the content before the edit is kept");
+    await p.click("#history-list .hi-body");
+    await until(() => p.textContent("#history-preview"), "第一版", "a tap shows the version");
+    // 取消:什么都不动,窗口还开着
+    await p.click('#history-list button[data-act="restore"]');
+    await p.click("#dialog-cancel");
+    assert.ok(await p.isVisible("#history"));
+    assert.equal(await h.mockFile("", "首页"), "第一版,改过");
+    await p.click('#history-list button[data-act="restore"]');
+    assert.match(await p.textContent("#dialog-msg"), /现在的内容会先留一份/);
+    await p.click("#dialog-ok");
+    await until(() => p.isHidden("#history"), true, "closes after restoring");
+    await until(h.editor, "第一版", "the editor shows the restored content");
+    assert.match(await h.toast(), /^已恢复到 /);
+    await h.tabMenu("首页");
+    await p.click('#ctx button[data-act="history"]');
+    await until(rows, ["第一版,改过", "第一版"], "the content before the restore is kept first");
+    await p.click("#history-close");
+    await until(() => p.isHidden("#history"), true);
   });
 
   ui("trash: a notebook comes back with its pages; from the settings the trash opens on top and Esc returns there; empty it all", { seed: seed({ "": { 首页: "hello" }, 旧的: { a: "1", b: "2" }, 工作: { 周报: "本周" } }) }, async (h) => {

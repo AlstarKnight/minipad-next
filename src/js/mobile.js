@@ -714,6 +714,7 @@ document.addEventListener("keydown", (e) => {
     return;
   }
   if (e.key === "Escape" && !backlinksSheet.hidden) showBacklinksSheet(false);
+  if (e.key === "Escape" && !historySheet.hidden) showHistorySheet(false);
   else if (e.key === "Escape" && !outlineSheet.hidden) showOutline(false);
   else if (e.key === "Escape" && !moreSheet.hidden) showMore(false);
   else if (e.key === "Escape" && !settingsSheet.hidden) showSettings(false);
@@ -1191,10 +1192,86 @@ function pageMenu(book, name, at) {
   openMenu([
     { id: "open", label: "打开", act: () => { void refresh(book, name).then(() => toggleDrawer(false)); } },
     ...(look.backlinks ? [{ id: "backlinks", label: "谁链接了这页", act: () => void showBacklinks(book, name) }] : []),
+    { id: "history", label: "历史版本", act: () => void showHistory(book, name) },
     { id: "sort", label: "调整顺序", act: () => setSorting(true) },
     { id: "delete", label: "删除页面", danger: true, act: () => void deletePage(book, name) },
   ], at.x, at.y);
 }
+
+// ---- 历史版本(0.5.14):保存时把原来的内容留一份(同一页十分钟内最多一份,最多 20 份,放在笔记本文件夹的
+// .history 里,不同步)。页面菜单里点开,列出时间和开头一段,点一个恢复;恢复前现在的内容也先留一份 ----
+const historySheet = el("mobile-history");
+let historyList = [];
+let historyPage = null;
+function showHistorySheet(open) {
+  historySheet.hidden = !open;
+  el("history-backdrop").hidden = !open;
+}
+function historyTime(secs) {
+  const d = new Date(secs * 1000);
+  const pad = (n) => String(n).padStart(2, "0");
+  const year = d.getFullYear() === new Date().getFullYear() ? "" : `${d.getFullYear()}年`;
+  return `${year}${d.getMonth() + 1}月${d.getDate()}日 ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+async function showHistory(book, name) {
+  try {
+    await flush();
+    historyList = await invoke("mobile_page_history", { book, name });
+  } catch (error) {
+    toast("没能读出历史版本:" + error, 5000);
+    return;
+  }
+  historyPage = { book, name };
+  el("history-page").textContent = `「${name}」` + (book === currentBook ? "" : `(${bookLabel(book)})`)
+    + ":保存时自动留下,同一页十分钟内最多一份,最多 20 份。点一个恢复成那时的样子。";
+  const items = historyList.map((h, i) => {
+    const item = document.createElement("div");
+    item.className = "bl-item";
+    const time = document.createElement("button");
+    time.type = "button";
+    time.className = "bl-page";
+    time.dataset.i = String(i);
+    time.textContent = historyTime(h.saved);
+    const preview = document.createElement("button");
+    preview.type = "button";
+    preview.className = "bl-line";
+    preview.dataset.i = String(i);
+    preview.textContent = h.preview || "(空白页)";
+    item.append(time, preview);
+    return item;
+  });
+  if (!items.length) {
+    const empty = document.createElement("div");
+    empty.className = "bl-empty";
+    empty.textContent = "这一页还没有留下历史版本,改过保存以后就有了";
+    items.push(empty);
+  }
+  el("history-list").replaceChildren(...items);
+  if (!drawer.hidden) toggleDrawer(false);
+  showHistorySheet(true);
+}
+async function restoreHistory(entry) {
+  const page = historyPage;
+  if (!page || !(await ask(`把「${page.name}」恢复成 ${historyTime(entry.saved)} 的样子?\n现在的内容会先留一份,还能再换回来。`, "恢复"))) return;
+  try {
+    await flush();
+    await invoke("mobile_restore_history", { book: page.book, name: page.name, stamp: entry.stamp });
+  } catch (error) {
+    toast("没能恢复:" + error, 5000);
+    return;
+  }
+  showHistorySheet(false);
+  scheduleMobileSync();
+  await refresh(page.book, page.name);
+  toast(`已恢复到 ${historyTime(entry.saved)} 的版本`);
+}
+el("history-list").addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-i]");
+  const entry = b && historyList[Number(b.dataset.i)];
+  if (entry) void restoreHistory(entry);
+});
+el("close-history").addEventListener("click", () => showHistorySheet(false));
+el("history-backdrop").addEventListener("click", () => showHistorySheet(false));
 
 // ---- 谁链接了这页(0.5.6):页面菜单里点开,底部弹出链接到这一页的页面和链接所在的那一行,点一下过去。
 // 手机上的页面是用到时才读的,所以只在点开时让 Rust 读一遍有链接的页面,平时不查
@@ -2408,10 +2485,11 @@ applyLook();
 // 只在有东西开着时才接管返回键(Tauri 的 onBackButtonPress),全关了就交还,返回键照常让应用退到后台。
 const syncSheet = el("mobile-webdav-settings");
 const openMenus = () => [...document.querySelectorAll(".menu:not([hidden])")];
-const layerOpen = () => dialogOpen() || openMenus().length > 0 || !backlinksSheet.hidden || !outlineSheet.hidden || !findPanel.hidden || !moreSheet.hidden || !booksSheet.hidden || !syncSheet.hidden || !settingsSheet.hidden || !drawer.hidden;
+const layerOpen = () => dialogOpen() || openMenus().length > 0 || !historySheet.hidden || !backlinksSheet.hidden || !outlineSheet.hidden || !findPanel.hidden || !moreSheet.hidden || !booksSheet.hidden || !syncSheet.hidden || !settingsSheet.hidden || !drawer.hidden;
 function closeTopLayer() {
   if (dialogOpen()) closeDialog(false);
   else if (openMenus().length) for (const menu of openMenus()) menu.hidden = true;
+  else if (!historySheet.hidden) showHistorySheet(false);
   else if (!backlinksSheet.hidden) showBacklinksSheet(false);
   else if (!outlineSheet.hidden) showOutline(false);
   else if (!findPanel.hidden) showFind(false);

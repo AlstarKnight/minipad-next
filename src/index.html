@@ -832,6 +832,21 @@
     </div>
   </div>
 
+  <!-- 历史版本(见 js/history.js):标签右键菜单打开,点一个版本在下面看内容 -->
+  <div id="history" class="overlay" hidden>
+    <div class="panel form trash-panel">
+      <h2 id="history-title">历史版本</h2>
+      <p class="muted">保存时自动留下原来的内容:同一页十分钟内最多一份,最多 20 份,只在这台电脑上,不同步。恢复前现在的内容也会先留一份。</p>
+      <div id="history-list" role="list"></div>
+      <pre id="history-preview" hidden></pre>
+      <p id="history-error" class="error" hidden></p>
+      <div class="actions">
+        <span class="grow"></span>
+        <button id="history-close" class="primary">关闭</button>
+      </div>
+    </div>
+  </div>
+
   <!-- 回收站(见 js/trash.js):从设置里打开时盖在设置上面,关掉以后回到设置 -->
   <div id="trash" class="overlay" hidden>
     <div class="panel form trash-panel">

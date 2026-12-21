@@ -1626,6 +1626,13 @@ html[data-edge-style="hover"][data-edge-peek][data-edge="right"] #edge-expand { 
 /* ---------- 回收站(见 js/trash.js) ---------- */
 /* 和导入一样盖在设置上面 */
 #trash { z-index: 12; }
+/* 历史版本(0.5.14):和回收站一个样子;点一个版本,内容显示在列表下面 */
+#history-list { margin-top: 8px; border: 1px solid var(--code-border); border-radius: 6px; max-height: 32vh; overflow-y: auto; }
+#history-list:empty::after { content: attr(data-empty); display: block; padding: 10px 12px; color: var(--muted); font-size: 12.5px; }
+#history-list .trash-item.active { background: var(--accent-soft); }
+.hi-body { flex: 1; min-width: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+#history-preview { margin: 8px 0 0; padding: 8px 10px; max-height: 28vh; overflow: auto; border: 1px solid var(--code-border); border-radius: 6px;
+  font-size: 12.5px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
 .trash-panel h2 .muted { font-size: 12px; font-weight: normal; }
 .trash-panel > p.muted { margin: 0 0 8px; font-size: 12px; line-height: 1.6; }
 #trash-list { margin-top: 8px; border: 1px solid var(--code-border); border-radius: 6px; max-height: 50vh; overflow-y: auto; }

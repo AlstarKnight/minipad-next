@@ -195,6 +195,32 @@ fn mobile_search_text(
     })
 }
 
+/// 页面历史(0.5.14):一页留下的版本,新的在前
+#[tauri::command(async)]
+fn mobile_page_history(
+    app: AppHandle,
+    book: String,
+    name: String,
+) -> Result<Vec<notes::HistoryEntry>, String> {
+    let _order = notes::io_order();
+    notes::page_history(&root(&app)?, &book, &name)
+}
+
+/// 把一页恢复成历史里的一个版本(现在的内容先留一份);网页接着重读这一页
+#[tauri::command(async)]
+fn mobile_restore_history(
+    app: AppHandle,
+    book: String,
+    name: String,
+    stamp: String,
+) -> Result<(), String> {
+    let _order = notes::io_order();
+    let _write = crate::syncer::WRITE_LOCK
+        .lock()
+        .map_err(|e| e.to_string())?;
+    notes::restore_history(&root(&app)?, &book, &name, &stamp)
+}
+
 #[derive(Serialize)]
 struct SaveResult {
     conflict_name: Option<String>,
@@ -713,6 +739,8 @@ pub fn run() {
             mobile_link_pages,
             mobile_link_bodies,
             mobile_search_text,
+            mobile_page_history,
+            mobile_restore_history,
             mobile_read_colors,
             mobile_write_colors,
             mobile_save_note,

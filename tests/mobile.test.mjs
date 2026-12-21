@@ -168,6 +168,20 @@ async function open({ colorScheme, keyboard, look = { ui: "classic" }, sharedCol
           }
           return hits.slice(0, 100);
         }
+        // 历史版本(0.5.14):测试里直接放进 history["笔记本\n页面"],新的在前;恢复时先把现在的内容留一份
+        if (command === "mobile_page_history") {
+          return ((window.__mobileTest.history ||= {})[args.book + "\n" + args.name] || []).map(({ content, ...h }) => h);
+        }
+        if (command === "mobile_restore_history") {
+          const list = (window.__mobileTest.history ||= {})[args.book + "\n" + args.name] || [];
+          const version = list.find((h) => h.stamp === args.stamp);
+          if (!version) throw new Error("没有这个版本");
+          const note = disk.find((b) => b.name === args.book).notes.find((n) => n.name === args.name);
+          list.unshift({ stamp: "20261221-180000-01", saved: 1797000000, size: note.content.length, preview: note.content, content: note.content });
+          note.content = version.content;
+          (window.__mobileTest.restored ||= []).push(args);
+          return null;
+        }
         if (command === "mobile_read_colors") return window.__mobileTest.colors;
         if (command === "mobile_write_colors") {
           const changed = JSON.stringify(window.__mobileTest.colors) !== JSON.stringify(args.colors);
@@ -1408,7 +1422,7 @@ test("long-pressing a page offers delete; deleting another page keeps the open o
     const row = page.locator('#notes-list button[data-page="二"]');
     await row.dispatchEvent("contextmenu");
     await page.locator("#ctx").waitFor({ state: "visible" });
-    assert.deepEqual(await page.locator("#ctx button").allTextContents(), ["打开", "调整顺序", "删除页面"]);
+    assert.deepEqual(await page.locator("#ctx button").allTextContents(), ["打开", "历史版本", "调整顺序", "删除页面"]);
     await page.click('#ctx [data-act="delete"]');
     await page.click("#dialog-ok");
     await page.waitForFunction(() => (window.__mobileTest.deleted || []).includes("二"));
@@ -2166,7 +2180,7 @@ test("clean: the drawer is one notebook/page tree; long press, sorting, new page
     assert.deepEqual(await page.evaluate(() => window.__mobileTest.disk[1].notes.map((n) => n.name)), ["周报", "月报"]);
     // 长按页面:原来的菜单;长按笔记本:笔记本管理
     await page.locator('#notes-list button[data-page="周报"]').dispatchEvent("contextmenu");
-    assert.deepEqual(await page.locator("#ctx button").allTextContents(), ["打开", "调整顺序", "删除页面"]);
+    assert.deepEqual(await page.locator("#ctx button").allTextContents(), ["打开", "历史版本", "调整顺序", "删除页面"]);
     await page.click('#ctx [data-act="sort"]');
     assert.equal(await page.locator("#tree-sort").textContent(), "完成");
     const handle = page.locator('#notes-list button[data-page="周报"] .drag-handle');
@@ -3075,6 +3089,54 @@ const longPressOn = async (locator) => {
   await locator.dispatchEvent("pointerdown", { button: 0, isPrimary: true });
   await locator.dispatchEvent("contextmenu");
 };
+test("page history on the phone: the page menu lists saved versions, a tap asks first and restores; the back button closes it", async () => {
+  const { context, page, errors } = await open();
+  try {
+    const at = (h, m) => Math.floor(new Date(new Date().getFullYear(), 11, 21, h, m).getTime() / 1000);
+    await page.evaluate(([a, b]) => {
+      window.__mobileTest.history = { "\n二": [
+        { stamp: "20261221-150000-02", saved: a, size: 9, preview: "第二页 改过", content: "第二页 改过" },
+        { stamp: "20261221-090500-01", saved: b, size: 6, preview: "最早的样子", content: "最早的样子" },
+      ] };
+    }, [at(15, 0), at(9, 5)]);
+    await page.click("#open-drawer");
+    await longPressOn(page.locator('#notes-list button[data-page="二"]'));
+    await page.click('#ctx [data-act="history"]');
+    await page.locator("#mobile-history").waitFor({ state: "visible" });
+    assert.match(await page.locator("#history-page").textContent(), /^「二」:/);
+    const rows = () => page.$$eval("#history-list .bl-item, #history-list .bl-empty", (els) => els.map((e) => e.textContent));
+    assert.deepEqual(await rows(), ["12月21日 15:00第二页 改过", "12月21日 09:05最早的样子"]);
+    // 取消:什么都不动
+    await page.locator("#history-list .bl-line", { hasText: "最早" }).click();
+    await page.click("#dialog-cancel");
+    assert.equal(await page.evaluate(() => (window.__mobileTest.restored || []).length), 0);
+    // 确定:恢复,打开那一页,显示恢复后的内容
+    await page.locator("#history-list .bl-page", { hasText: "09:05" }).click();
+    await page.click("#dialog-ok");
+    await page.locator("#mobile-history").waitFor({ state: "hidden" });
+    assert.deepEqual(await page.evaluate(() => window.__mobileTest.restored), [{ book: "", name: "二", stamp: "20261221-090500-01" }]);
+    assert.equal(await page.locator("#page-title").textContent(), "二");
+    await page.locator("#editor .ProseMirror", { hasText: "最早的样子" }).waitFor();
+    // 再打开:恢复前的内容排在最前面;返回键关掉
+    await page.click("#open-drawer");
+    await longPressOn(page.locator('#notes-list button[data-page="二"]'));
+    await page.click('#ctx [data-act="history"]');
+    assert.equal((await rows()).length, 3);
+    await page.evaluate(() => window.__mobileTest.back());
+    assert.equal(await page.locator("#mobile-history").isHidden(), true);
+    // 没有历史的页面
+    await page.click("#open-drawer");
+    await longPressOn(page.locator('#notes-list button[data-page="一"]'));
+    await page.click('#ctx [data-act="history"]');
+    assert.deepEqual(await rows(), ["这一页还没有留下历史版本,改过保存以后就有了"]);
+    await page.keyboard.press("Escape");
+    assert.equal(await page.locator("#mobile-history").isHidden(), true);
+    assert.deepEqual(errors, []);
+  } finally {
+    await context.close();
+  }
+});
+
 const sheetItems = (page) => page.$$eval("#backlinks-list .bl-item, #backlinks-list .bl-empty", (els) => els.map((e) => e.classList.contains("bl-empty")
   ? e.textContent
   : [...e.querySelectorAll("button")].map((b) => (b.classList.contains("bl-page") ? "# " : "") + b.textContent).join(" | ")));
@@ -3097,7 +3159,7 @@ test("backlinks on the phone: off by default; the page menu lists the pages and 
       await page.locator("#ctx").waitFor({ state: "visible" });
     };
     await longPress("周报");
-    assert.deepEqual(await page.locator("#ctx button").allTextContents(), ["打开", "调整顺序", "删除页面"], "off by default");
+    assert.deepEqual(await page.locator("#ctx button").allTextContents(), ["打开", "历史版本", "调整顺序", "删除页面"], "off by default");
     await page.evaluate(() => window.__mobileTest.back());
     await page.click("#open-settings");
     assert.equal(await page.locator("#look-backlinks").isChecked(), false);
@@ -3107,7 +3169,7 @@ test("backlinks on the phone: off by default; the page menu lists the pages and 
     // 只在点开时才查
     assert.equal(await page.evaluate(() => window.__mobileTest.calls.linkBodies ?? 0), 0);
     await longPress("周报");
-    assert.deepEqual(await page.locator("#ctx button").allTextContents(), ["打开", "谁链接了这页", "调整顺序", "删除页面"]);
+    assert.deepEqual(await page.locator("#ctx button").allTextContents(), ["打开", "谁链接了这页", "历史版本", "调整顺序", "删除页面"]);
     await page.click('#ctx [data-act="backlinks"]');
     await page.locator("#mobile-backlinks").waitFor({ state: "visible" });
     assert.equal(await page.locator("#mobile-drawer").isHidden(), true);

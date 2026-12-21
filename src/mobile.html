@@ -384,6 +384,14 @@
     <p id="backlinks-page" class="sheet-note"></p>
     <div id="backlinks-list" class="backlinks-list"></div>
   </section>
+  <!-- 历史版本(0.5.14):页面菜单里点开,列出这一页留下的版本(新的在前),点一个恢复 -->
+  <div id="history-backdrop" class="drawer-backdrop" hidden></div>
+  <section id="mobile-history" class="sheet" role="dialog" aria-modal="true" aria-labelledby="history-title" hidden>
+    <div class="sheet-grip" aria-hidden="true"></div>
+    <div class="sheet-top"><h2 id="history-title">历史版本</h2><button id="close-history" type="button" class="icon-button" aria-label="关闭">✕</button></div>
+    <p id="history-page" class="sheet-note"></p>
+    <div id="history-list" class="backlinks-list"></div>
+  </section>
   <!-- 笔记本管理(和电脑版一样):图标、颜色、改名、删除、新建。图标和颜色存在笔记本的 .minipad.json,会同步 -->
   <div id="books-backdrop" class="drawer-backdrop" hidden></div>
   <section id="mobile-books" class="sheet" role="dialog" aria-modal="true" aria-labelledby="books-title" hidden>

@@ -1766,6 +1766,45 @@ struct Restored {
     name: String,
 }
 
+/// 页面历史(0.5.14):一页留下的版本,新的在前
+#[tauri::command(async)]
+fn page_history(
+    app: AppHandle,
+    book: String,
+    name: String,
+) -> Result<Vec<notes::HistoryEntry>, String> {
+    let _order = notes::io_order();
+    notes::page_history(&current_notes_dir(&app), &book, &name)
+}
+
+/// 页面历史里一个版本的内容(预览用)
+#[tauri::command(async)]
+fn read_history(
+    app: AppHandle,
+    book: String,
+    name: String,
+    stamp: String,
+) -> Result<String, String> {
+    let _order = notes::io_order();
+    notes::read_history(&current_notes_dir(&app), &book, &name, &stamp)
+}
+
+/// 把一页恢复成历史里的一个版本(现在的内容先留一份);前端接着重读笔记
+#[tauri::command(async)]
+fn restore_history(
+    app: AppHandle,
+    book: String,
+    name: String,
+    stamp: String,
+) -> Result<(), String> {
+    let _order = notes::io_order();
+    maybe_backup(&app);
+    let _write = crate::syncer::WRITE_LOCK
+        .lock()
+        .map_err(|e| e.to_string())?;
+    notes::restore_history(&current_notes_dir(&app), &book, &name, &stamp)
+}
+
 /// 恢复回收站里的一项,返回它现在的位置(重名时会加编号)
 #[tauri::command(async)]
 fn trash_restore(app: AppHandle, id: String) -> Result<Restored, String> {
@@ -3839,6 +3878,9 @@ pub fn run() {
             open_notes_dir,
             open_link,
             latest_release,
+            page_history,
+            read_history,
+            restore_history,
             webdav_set_password,
             webdav_test,
             webdav_status,
