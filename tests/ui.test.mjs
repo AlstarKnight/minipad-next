@@ -6688,6 +6688,17 @@ describe("0.4.3: new version notice", () => {
     assert.ok(await h.p.locator("#st-update").isHidden());
   });
 
+  // 本机比 GitHub 上的最新版本还新(比如装的是还没发布的版本),或者标签不是 x.y.z 的样子:都不提示
+  for (const [latest, why] of [["v0.4.2", "older"], ["v0.4.3-beta", "not x.y.z"]]) {
+    ui(`nothing shows when GitHub's latest is ${why}`, {
+      mockControl: { version: "0.4.3", latestRelease: latest },
+    }, async (h) => {
+      await until(() => h.p.evaluate(() => window.__mockControl.latestAsked), 1, "checked");
+      await h.p.waitForTimeout(200);
+      assert.ok(await h.p.locator("#st-update").isHidden());
+    });
+  }
+
   ui("turned off: GitHub is never asked", {
     mockControl: { version: "0.4.3", latestRelease: "v0.5.0" },
     seed: { ...seed({ "": { 页: "x" } }), settings: { ...SETTINGS, update_check: false } },
