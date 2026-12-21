@@ -3313,3 +3313,32 @@ test("0.5.11: phone color palettes show the letter-and-bar swatches and the curr
     assert.deepEqual(errors, []);
   } finally { await context.close(); }
 });
+
+test("0.5.11: code block title color and code theme buttons work after a page opens, and follow reading mode", async () => {
+  const { context, page, errors } = await open();
+  try {
+    const content = "```python 描述\nprint(1)\n```\n\n结尾";
+    await page.evaluate((content) => window.__mobileTest.disk[0].notes.push({ name: "代码", content, unreadable: false }), content);
+    await page.click("#refresh");
+    await chooseNote(page, "代码");
+    await page.locator(".codeblock .cb-title").waitFor();
+    const saved = (text) => page.waitForFunction((text) =>
+      window.__mobileTest.disk[0].notes.find((n) => n.name === "代码").content.includes(text), text);
+    const disabled = (on) => page.waitForFunction((on) =>
+      [...document.querySelectorAll(".codeblock .cb-theme, .codeblock .cb-title-color")].every((b) => b.disabled === on), on);
+    // 读进这一页时编辑器先只读：读完以后按钮要能点（以前一直是禁用的，标题颜色按钮看不见，配色按钮点了没反应）
+    await disabled(false);
+    await page.click(".codeblock .cb-title-color");
+    await page.click('.cb-title-color-menu .uc-presets .uc-swatch[data-color="#e5484d"]');
+    await saved("[minipad-title-color #e5484d]");
+    // 阅读模式里不能点，回到编辑又能点
+    await page.click("#mode");
+    await disabled(true);
+    await page.click("#mode");
+    await disabled(false);
+    await page.click(".codeblock .cb-theme");
+    await page.click('.cb-theme-menu [data-theme="dracula"]');
+    await saved("[minipad-theme dracula]");
+    assert.deepEqual(errors, []);
+  } finally { await context.close(); }
+});
