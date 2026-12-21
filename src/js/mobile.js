@@ -2268,7 +2268,8 @@ function takeShared() {
   sharing = sharing.then(async () => {
     let shared = null;
     try { shared = JSON.parse(window.MinipadShare?.take() || "null"); } catch { /* 不是分享来的 */ }
-    if (shared) await receiveShare(shared);
+    if (shared?.quick) await quickNote();
+    else if (shared) await receiveShare(shared);
   });
   return sharing;
 }
@@ -2279,7 +2280,15 @@ function discardShared(files) {
   try { window.MinipadShare?.discard(JSON.stringify(files)); } catch { /* 安卓那边一天后自己清掉 */ }
 }
 
-async function receiveShare(shared) {
+// 快速记录(0.5.14):从下拉通知栏的「快速记录」磁贴、长按应用图标的「快速记录」打开 Minipad 时,
+// 弹出一个框记一条,和分享来的文字一样按「分享到 Minipad」的设置写进页面(默认「收集箱」),记完照设置回到原来的 App。
+// 分享的开关关着也照样记:那几个开关管的是别的 App 的分享列表
+async function quickNote() {
+  const text = await askText("快速记录", "", "记下");
+  if (text) await receiveShare({ text, title: "" }, { quick: true });
+}
+
+async function receiveShare(shared, { quick = false } = {}) {
   const back = look.share_after !== "open";
   // 回原来的 App 时用系统的提示(Minipad 已经退到后台了);写不进去时留在 Minipad
   const finish = (message, ok = true, slow = !ok) => {
@@ -2288,12 +2297,12 @@ async function receiveShare(shared) {
   };
   const files = Array.isArray(shared.files) ? shared.files : [];
   const skipped = Array.isArray(shared.skipped) ? [...shared.skipped] : [];
-  if (!shareAnyOn()) {
+  if (!quick && !shareAnyOn()) {
     discardShared(files);
     return finish("分享到 Minipad 已关闭,可以在 外观 → 分享到 Minipad 里打开", false);
   }
   // 「接收文字」关着时不记分享的文字(和图片、文件一起分享来的也不记)
-  const text = look.share_enabled ? shared : {};
+  const text = quick || look.share_enabled ? shared : {};
   const opts = { stamp: look.share_stamp, source: look.share_source };
   if (!files.length && !shareLines(text, opts).length) {
     if (skipped.length) return finish("没有记下来:" + shareSkippedText(skipped), false);

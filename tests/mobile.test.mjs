@@ -2777,6 +2777,25 @@ test("share: a link shared while closed and text shared while open both go to �
   } finally { await context.close(); }
 });
 
+test("quick note: the tile or shortcut opens a box, the line goes to 收集箱 even with sharing off, then back to the other app", async () => {
+  // 外观设置里分享的三个开关都关着:快速记录照样能记
+  const look = { ui: "classic", share_enabled: false, share_images: false, share_files: false };
+  const { context, page, errors } = await open({ look, share: { quick: true } });
+  try {
+    await answerDialog(page, "买牛奶");
+    await shareDone(page, 1);
+    assert.match(await note(page, "收集箱"), new RegExp(`^${STAMP} 买牛奶\n$`));
+    assert.deepEqual(await page.evaluate(() => window.__share.done), [{ message: "已记到「收集箱」", back: true }]);
+    // 打开着的时候又点了一次,这次取消:什么都不记
+    await shareAgain(page, { quick: true });
+    await page.locator("#dialog").waitFor({ state: "visible" });
+    await page.click("#dialog-cancel");
+    await page.locator("#dialog").waitFor({ state: "hidden" });
+    assert.equal(await page.evaluate(() => window.__share.done.length), 1);
+    assert.deepEqual(errors, []);
+  } finally { await context.close(); }
+});
+
 test("share: into the open page with unsaved typing, at the start under the heading as a to-do, then shown in Minipad", async () => {
   const look = { ui: "classic", share_page: "一", share_where: "start", share_format: "task", share_after: "open" };
   const { context, page, errors } = await open({ look, share: null });
