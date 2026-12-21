@@ -1,6 +1,6 @@
 {
   "name": "minipad-next",
-  "version": "0.5.11",
+  "version": "0.5.12",
   "private": true,
   "description": "热键呼出的悬浮多标签笔记本,参考 minipad2 的使用体验",
   "scripts": {
@@ -15,7 +15,8 @@
     "android:build": "tauri android build --apk --target aarch64",
     "prepare-mobile": "node scripts/prepare-mobile.mjs",
     "test:mobile": "npm run prepare-mobile && node --test tests/android-paths.test.mjs && node --test tests/share.test.mjs && node --test tests/mobile.test.mjs",
-    "bench": "node scripts/prepare-mobile.mjs && node scripts/bench.mjs"
+    "bench": "node scripts/prepare-mobile.mjs && node scripts/bench.mjs",
+    "check": "node scripts/check.mjs"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.12.1",
