@@ -353,12 +353,11 @@ function scheduleTextSearch() {
   textQuery = key;
   clearTimeout(textTimer);
   const seq = ++textSeq;
-  if (!query) {
-    textHits = [];
-    el("text-hits").hidden = true;
-    el("text-hits").replaceChildren();
-    return;
-  }
+  // 上一次搜出来的行先收起来,这次的结果出来再列:不然改了搜索词马上点,点到的是上一个词找到的行
+  textHits = [];
+  el("text-hits").hidden = true;
+  el("text-hits").replaceChildren();
+  if (!query) return;
   textTimer = setTimeout(async () => {
     let hits = null;
     let failed = "";
