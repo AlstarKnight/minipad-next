@@ -775,6 +775,12 @@ export function mockApi() {
     expand_from_ball: () => {},
     open_notes_dir: () => toast("(预览)会在资源管理器里打开笔记文件夹"),
     open_link: ({ url }) => void window.open(url, "_blank", "noopener"),
+    // 新版本提醒(0.5.13):测试用 __mockControl.latestRelease 给出 GitHub 上最新版本的标签,latestAsked 数问了几次
+    latest_release: () => {
+      const control = window.__mockControl;
+      if (control) control.latestAsked = (control.latestAsked || 0) + 1;
+      return control?.latestRelease ?? null;
+    },
     webdav_test: (draft = {}) => {
       if (window.__mockControl?.webdavTestError) throw window.__mockControl.webdavTestError;
       if (!draft.server && !db.settings?.webdav_server) throw "请先填写服务器地址";

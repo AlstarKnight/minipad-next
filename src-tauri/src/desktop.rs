@@ -2322,6 +2322,54 @@ fn open_link(url: String) -> Result<(), String> {
     tauri_plugin_opener::open_url(url, None::<&str>).map_err(|e| e.to_string())
 }
 
+/// 新版本提醒(0.5.13 起由 Rust 来问):GitHub 网页上的 /releases/latest 会跳转到最新版本的页面,
+/// 跳转地址里就是它的标签。以前前端用 GitHub 的 REST API 问,不登录时同一个网络出口每小时只能问 60 次,
+/// 很多人共用出口(公司、学校、VPN)时常被限住;网页的跳转不受这个限制。最新版本只在合并到 main、
+/// 自动发布时更新(见 build.yml 的 make_latest)
+const LATEST_RELEASE_PAGE: &str = "https://github.com/AlstarKnight/minipad-next/releases/latest";
+
+/// 跳转地址里的版本标签:「…/releases/tag/v0.5.13」是「v0.5.13」;不是这个样子的是 None
+fn release_tag(location: &str) -> Option<String> {
+    let tag = location.split("/releases/tag/").nth(1)?;
+    let tag = tag.split(['?', '#']).next().unwrap_or("");
+    (!tag.is_empty() && !tag.contains('/')).then(|| tag.to_string())
+}
+
+/// 最新版本的标签(比如 v0.5.13);GitHub 上还没有发布过版本时是 None。没网、被拒绝时报错,前端不提示
+#[tauri::command(async)]
+fn latest_release() -> Result<Option<String>, String> {
+    let certs = webpki_root_certs::TLS_SERVER_ROOT_CERTS
+        .iter()
+        .map(|cert| reqwest::tls::Certificate::from_der(cert.as_ref()))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())?;
+    // reqwest 不自带加密库(见 Cargo.toml):第一次建连接前装上 ring,已经装过时什么也不做
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let http = reqwest::blocking::Client::builder()
+        .connect_timeout(Duration::from_secs(10))
+        .timeout(Duration::from_secs(20))
+        .redirect(reqwest::redirect::Policy::none())
+        .tls_backend_rustls()
+        .tls_certs_only(certs)
+        .user_agent(concat!("Minipad-Next/", env!("CARGO_PKG_VERSION")))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let response = http
+        .get(LATEST_RELEASE_PAGE)
+        .send()
+        .map_err(|e| e.to_string())?;
+    let status = response.status();
+    if !status.is_redirection() {
+        // 没有发布过的仓库也会跳到 /releases,所以这里只剩出错的情况
+        return Err(format!("GitHub 回答 HTTP {}", status.as_u16()));
+    }
+    Ok(response
+        .headers()
+        .get(reqwest::header::LOCATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(release_tag))
+}
+
 /// 只接受绝对路径；file URI 由 URL 解析器统一还原百分号编码。
 fn parse_local_path(raw: &str) -> Result<PathBuf, String> {
     let path = if raw.to_ascii_lowercase().starts_with("file:") {
@@ -3790,6 +3838,7 @@ pub fn run() {
             expand_from_ball,
             open_notes_dir,
             open_link,
+            latest_release,
             webdav_set_password,
             webdav_test,
             webdav_status,
@@ -4011,6 +4060,24 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn release_tag_comes_from_the_redirect_address() {
+        assert_eq!(
+            release_tag("https://github.com/AlstarKnight/minipad-next/releases/tag/v0.5.13"),
+            Some("v0.5.13".to_string())
+        );
+        assert_eq!(
+            release_tag("https://github.com/AlstarKnight/minipad-next/releases/tag/v0.5.13?x=1"),
+            Some("v0.5.13".to_string())
+        );
+        // 一个版本都没发布过时跳到 /releases
+        assert_eq!(
+            release_tag("https://github.com/AlstarKnight/minipad-next/releases"),
+            None
+        );
+        assert_eq!(release_tag("/releases/tag/"), None);
+    }
 
     const STAMP: &str = "20261014-093000";
 

@@ -1,13 +1,12 @@
 // ---------- 新版本提醒(0.4.3) ----------
 // 启动时查一次 GitHub 上最新的 Release,比现在的版本新,状态栏右边就显示「新版本 x.y.z」,点它打开下载页。
-// 设置 → 常规 里可以关掉
+// 设置 → 常规 里可以关掉。0.5.13 起由 Rust 看 GitHub 网页的跳转(latest_release),不再用会被限次数的 REST API
 import { api, isMiniWindow } from "./api.js";
 import { $ } from "./dom.js";
 import { state } from "./state.js";
 import { toast } from "./ui.js";
 
 const REPO = "https://github.com/AlstarKnight/minipad-next";
-const LATEST = "https://api.github.com/repos/AlstarKnight/minipad-next/releases/latest";
 
 const parts = (v) => (/^v?(\d+)\.(\d+)\.(\d+)$/.exec((v || "").trim()) || []).slice(1).map(Number);
 
@@ -30,15 +29,12 @@ function paint() {
 async function check() {
   checked = true;
   try {
-    const res = await fetch(LATEST, { headers: { Accept: "application/vnd.github+json" } });
-    if (!res.ok) return;
-    const { tag_name, html_url } = await res.json();
-    if (!isNewer(tag_name, state.version)) return;
-    const url = typeof html_url === "string" && html_url.startsWith(REPO + "/releases/") ? html_url : REPO + "/releases/latest";
-    found = { version: tag_name.replace(/^v/, ""), url };
+    const tag = await api.invoke("latest_release");
+    if (typeof tag !== "string" || !isNewer(tag, state.version)) return;
+    found = { version: tag.replace(/^v/, ""), url: `${REPO}/releases/tag/${encodeURIComponent(tag)}` };
     paint();
   } catch (_) {
-    // 没网、被限流都不提示,下次启动再查
+    // 没网、GitHub 出错都不提示,下次启动再查
   }
 }
 
