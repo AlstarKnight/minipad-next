@@ -2439,7 +2439,6 @@ mod tests {
         assert_eq!(page.content, "别处改过");
         assert_ne!(page.stamp, known["页面 007"]);
         assert_eq!(third.notes.iter().filter(|n| !n.same).count(), 1);
-        drop(load);
         // 第一次 200 页,没变的一次也不读,改过的那一页再读一次
         assert_eq!(reads, 201);
         fs::remove_dir_all(&root).unwrap();
