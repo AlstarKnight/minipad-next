@@ -678,7 +678,7 @@ Rust 格式和 clippy、cargo 测试、界面测试、性能基准、WebDAV 联�
 
 要发布新版本:把 `package.json`、`package-lock.json`、`src-tauri/Cargo.toml`、`src-tauri/Cargo.lock` 里的版本号改好(`src-tauri/tauri.conf.json` 直接用 `package.json` 里的版本号,不用改;这几处对不上时构建会失败),在 `CHANGELOG.md` 加上 `## 版本号` 这一节,然后合并到 main。构建和发布计划通过后,如果这个版本还没有发布,会自动建标签 `v版本号`、发布 Release,并附上安装版和免安装版(以及安卓安装包,见下),Release 的说明就是 CHANGELOG 里这个版本的那一节。安卓安装包只在要发布 Release 时才构建,使用仓库 Actions secrets 里的 `ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD` 签名,这样新版能直接覆盖安装旧版;这四项都没配置时会跳过 apk、只发 Windows 安装包(不会用临时密钥签名后发出去),已经发布过的版本不会因为缺 apk 被重新发布(缺的 apk 可以手动补传)。已经发布过的版本不会重复发布;上次发布到一半失败了(比如上传安装包出错),重新运行这次构建就会补上。
 
-`CHANGELOG.md` 里没有这个版本的那一节时,构建会失败,提醒你补上。想手动发布也可以:推送一个 `v` 开头的标签,或者在 GitHub 的 Releases 页面点“Draft a new release”新建标签再发布,构建通过后同样会附上安装包。
+`CHANGELOG.md` 里没有这个版本的那一节时,构建会失败,提醒你补上。想手动发布也可以:推送一个 `v` 开头的标签,或者在 GitHub 的 Releases 页面点“Draft a new release”新建标签再发布,构建通过后同样会附上安装包。最新版本(latest,程序里的「新版本」提醒看的就是它)只在合并到 main、自动发布新版本时更新:手动推标签发布的,构建不会把它设成 latest;在 Releases 页面新建时,记得取消勾选「Set as the latest release」。
 
 ---
 
