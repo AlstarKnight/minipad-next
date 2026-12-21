@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     fs,
     path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
 };
 use tauri::{AppHandle, Manager};
 use tauri_plugin_opener::OpenerExt;
@@ -176,6 +177,9 @@ fn mobile_link_bodies(app: AppHandle) -> Result<Vec<LinkBody>, String> {
         .collect())
 }
 
+/// 每次搜索正文加一。正在搜的那次看到它变了(又打了字、又搜了一次),就不再往下读页面(0.5.13)
+static TEXT_SEARCH: AtomicU64 = AtomicU64::new(0);
+
 /// 搜索正文(0.5.12):抽屉里的搜索框打字停一下以后,在全部笔记本的页面正文里找,当前笔记本在前
 #[tauri::command(async)]
 fn mobile_search_text(
@@ -183,8 +187,12 @@ fn mobile_search_text(
     book: String,
     query: String,
 ) -> Result<Vec<notes::TextHit>, String> {
+    // 先加一再排队拿锁:前面还在搜的那次马上就能看到,停下来把锁让出来
+    let mine = TEXT_SEARCH.fetch_add(1, Ordering::SeqCst) + 1;
     let _order = notes::io_order();
-    notes::search_text(&root(&app)?, &book, &query, 100)
+    notes::search_text(&root(&app)?, &book, &query, 100, || {
+        TEXT_SEARCH.load(Ordering::SeqCst) != mine
+    })
 }
 
 #[derive(Serialize)]
