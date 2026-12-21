@@ -6656,22 +6656,15 @@ describe("0.4.3: prompt tag attributes", () => {
 });
 
 describe("0.4.3: new version notice", () => {
-  const LATEST = "https://api.github.com/repos/AlstarKnight/minipad-next/releases/latest";
-  const reply = (tag, hits = []) => (route) => {
-    hits.push(route.request().url());
-    return route.fulfill({ json: { tag_name: tag, html_url: `https://github.com/AlstarKnight/minipad-next/releases/tag/${tag}` } });
-  };
-
-  const newer = [];
+  // 0.5.13 起由 Rust 的 latest_release 看 GitHub 网页的跳转;模拟后端用 __mockControl.latestRelease 给出标签
   ui("a newer release shows in the status bar and opens its page", {
-    mockControl: { version: "0.4.3" },
-    routes: { [LATEST]: reply("v0.5.0", newer) },
+    mockControl: { version: "0.4.3", latestRelease: "v0.5.0" },
   }, async (h) => {
     const { p } = h;
     const notice = p.locator("#st-update");
     await notice.waitFor();
     assert.equal(await notice.textContent(), "新版本 0.5.0");
-    assert.equal(newer.length, 1, "checked once at startup");
+    assert.equal(await p.evaluate(() => window.__mockControl.latestAsked), 1, "checked once at startup");
     if (process.env.SHOTS) await p.screenshot({ path: `${process.env.SHOTS}/update-notice.png` });
     await p.evaluate(() => {
       window.__opened = [];
@@ -6687,24 +6680,31 @@ describe("0.4.3: new version notice", () => {
     await until(() => notice.isHidden(), true, "hidden when turned off");
   });
 
-  const same = [];
-  ui("nothing shows when this is the latest version", {
-    mockControl: { version: "0.4.3" },
-    routes: { [LATEST]: reply("v0.4.3", same) },
+  ui("nothing shows when this is the latest version, or when GitHub has no release", {
+    mockControl: { version: "0.4.3", latestRelease: "v0.4.3" },
   }, async (h) => {
-    await until(() => same.length, 1, "checked");
+    await until(() => h.p.evaluate(() => window.__mockControl.latestAsked), 1, "checked");
     await h.p.waitForTimeout(200);
     assert.ok(await h.p.locator("#st-update").isHidden());
   });
 
-  const off = [];
+  // 本机比 GitHub 上的最新版本还新(比如装的是还没发布的版本),或者标签不是 x.y.z 的样子:都不提示
+  for (const [latest, why] of [["v0.4.2", "older"], ["v0.4.3-beta", "not x.y.z"]]) {
+    ui(`nothing shows when GitHub's latest is ${why}`, {
+      mockControl: { version: "0.4.3", latestRelease: latest },
+    }, async (h) => {
+      await until(() => h.p.evaluate(() => window.__mockControl.latestAsked), 1, "checked");
+      await h.p.waitForTimeout(200);
+      assert.ok(await h.p.locator("#st-update").isHidden());
+    });
+  }
+
   ui("turned off: GitHub is never asked", {
-    mockControl: { version: "0.4.3" },
+    mockControl: { version: "0.4.3", latestRelease: "v0.5.0" },
     seed: { ...seed({ "": { 页: "x" } }), settings: { ...SETTINGS, update_check: false } },
-    routes: { [LATEST]: reply("v0.5.0", off) },
   }, async (h) => {
     await h.p.waitForTimeout(300);
-    assert.equal(off.length, 0);
+    assert.equal(await h.p.evaluate(() => window.__mockControl.latestAsked ?? 0), 0);
     assert.ok(await h.p.locator("#st-update").isHidden());
   });
 });

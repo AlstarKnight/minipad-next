@@ -905,20 +905,52 @@ fn search_page(text: &str, query: &[char]) -> Vec<(usize, usize, String)> {
             if hits.len() < HITS_PER_PAGE {
                 hits.push((i + 1, nth, snippet(line, first)));
             }
-            nth += found.len();
+            // 「第几处」只数编辑器里看得到的(0.5.13):不然地址里也有这个词时,查找栏会跳到后面一处
+            let hidden = hidden_spans(line);
+            nth += found
+                .iter()
+                .filter(|&&at| !hidden.iter().any(|&(from, to)| at >= from && at < to))
+                .count();
         }
     }
     hits
 }
 
+/// 一行里编辑器显示不出来的部分(按字数的 [from, to)):代码块开头和结尾的 ``` / ~~~ 整行,
+/// 还有链接和图片的地址 `](…)`
+#[cfg(any(mobile, test))]
+fn hidden_spans(line: &str) -> Vec<(usize, usize)> {
+    let chars: Vec<char> = line.chars().collect();
+    let trimmed = line.trim_start();
+    if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+        return vec![(0, chars.len())];
+    }
+    let mut spans = Vec::new();
+    let mut i = 0;
+    while i + 1 < chars.len() {
+        if chars[i] == ']' && chars[i + 1] == '(' {
+            if let Some(close) = chars[i + 2..].iter().position(|&c| c == ')') {
+                let end = i + 2 + close + 1;
+                spans.push((i, end));
+                i = end;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    spans
+}
+
 /// 手机端在全部笔记本的页面正文里找(0.5.12):不分大小写,当前笔记本的页面在前,一共最多 limit 行。
-/// 页面是用到时才读的,所以只在搜索时让 Rust 读一遍;读不出来的页面跳过
+/// 页面是用到时才读的,所以只在搜索时让 Rust 读一遍;读不出来的页面跳过。
+/// 每读一页前问一下 stop(0.5.13):搜索词已经又改了,这次就不往下读,省得挡着后面的搜索和保存
 #[cfg(any(mobile, test))]
 pub fn search_text(
     root: &Path,
     first_book: &str,
     query: &str,
     limit: usize,
+    stop: impl Fn() -> bool,
 ) -> Result<Vec<TextHit>, String> {
     let query = fold(query.trim());
     let mut out = Vec::new();
@@ -931,6 +963,9 @@ pub fn search_text(
     for book in books {
         let dir = book_dir(root, &book.name)?;
         for name in book.notes {
+            if stop() {
+                return Ok(out);
+            }
             let Ok((text, _)) = read_page(&dir, &name) else {
                 continue;
             };
@@ -1873,7 +1908,7 @@ mod tests {
         fs::write(note_path(&dir, "周报"), "  这周 apple 到货  ").unwrap();
         fs::write(note_path(&dir, "无关"), "nothing here").unwrap();
 
-        let hits = search_text(&root, "工作", "APPLE", 100).unwrap();
+        let hits = search_text(&root, "工作", "APPLE", 100, || false).unwrap();
         let brief: Vec<(&str, &str, usize, usize, &str)> = hits
             .iter()
             .map(|h| {
@@ -1896,8 +1931,24 @@ mod tests {
             ]
         );
         // 一共最多 limit 行;空的搜索词什么都不找
-        assert_eq!(search_text(&root, "", "apple", 2).unwrap().len(), 2);
-        assert!(search_text(&root, "", "  ", 100).unwrap().is_empty());
+        assert_eq!(
+            search_text(&root, "", "apple", 2, || false).unwrap().len(),
+            2
+        );
+        assert!(search_text(&root, "", "  ", 100, || false)
+            .unwrap()
+            .is_empty());
+        // 搜索词又改了(stop 说停):不再往下读
+        assert!(search_text(&root, "", "apple", 100, || true)
+            .unwrap()
+            .is_empty());
+        let read = std::cell::Cell::new(0);
+        let hits = search_text(&root, "", "apple", 100, || {
+            read.set(read.get() + 1);
+            read.get() > 1
+        })
+        .unwrap();
+        assert_eq!(hits.len(), 2, "只读了默认笔记本唯一的一页");
         fs::remove_dir_all(&root).unwrap();
     }
 
@@ -1915,6 +1966,16 @@ mod tests {
         assert!(cut.starts_with('…') && cut.ends_with('…'));
         assert!(cut.contains("会议"));
         assert_eq!(cut.chars().count(), 82);
+        // 「第几处」不数链接、图片的地址和代码块的 ``` 那一行:编辑器里看不到它们
+        let query = fold("minipad");
+        let text =
+            "```minipad\n[Minipad](https://minipad.example) ![图](minipad.png)\n```\nminipad 在这";
+        let hits = search_page(text, &query);
+        let brief: Vec<(usize, usize)> = hits.iter().map(|h| (h.0, h.1)).collect();
+        assert_eq!(brief, vec![(1, 0), (2, 0), (4, 1)]);
+        assert_eq!(hidden_spans("a [b](c) d"), vec![(4, 8)]);
+        assert_eq!(hidden_spans("  ~~~"), vec![(0, 5)]);
+        assert!(hidden_spans("没有括号 ](").is_empty());
         // 不分大小写时一个字还是一个字:İ 的小写是两个字,也不会错位
         assert_eq!(find_in_line(&fold("İa ab"), &fold("AB")), vec![3]);
     }
@@ -2378,7 +2439,6 @@ mod tests {
         assert_eq!(page.content, "别处改过");
         assert_ne!(page.stamp, known["页面 007"]);
         assert_eq!(third.notes.iter().filter(|n| !n.same).count(), 1);
-        drop(load);
         // 第一次 200 页,没变的一次也不读,改过的那一页再读一次
         assert_eq!(reads, 201);
         fs::remove_dir_all(&root).unwrap();
