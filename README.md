@@ -37,7 +37,7 @@
 
 每个版本改了什么见 [CHANGELOG.md](CHANGELOG.md)。
 
-Android 版提供与桌面版共用的 Markdown 编辑器，0.4.5 起新增可选 WebDAV 同步，点链接交给浏览器打开，新建、确认用应用内对话框，返回键先关掉开着的抽屉、设置和对话框；0.5.0 起页面链接 `[[页面名]]` 也能显示、点开和补全;0.5.1 起可以在外观设置里打开行内计算(打 = 就算);0.5.5 起可以在别的 App 里点「分享」把文字记到 Minipad(默认记到「收集箱」,见下面的“分享到 Minipad”);0.5.6 起图片和文件也能分享进来,点文件链接用手机里的应用打开,还有「谁链接了这页」和长按「新建页面」用模板新建;0.5.9 起手机界面换成更适合手机的样子(页面标题放在正文上方、页面大纲、阅读时的整条底栏、重做的抽屉)。安装、配置与真机测试说明见 [Android 开发文档](docs/android.md)。
+Android 版提供与桌面版共用的 Markdown 编辑器，0.4.5 起新增可选 WebDAV 同步，点链接交给浏览器打开，新建、确认用应用内对话框，返回键先关掉开着的抽屉、设置和对话框；0.5.0 起页面链接 `[[页面名]]` 也能显示、点开和补全;0.5.1 起可以在外观设置里打开行内计算(打 = 就算);0.5.5 起可以在别的 App 里点「分享」把文字记到 Minipad(默认记到「收集箱」,见下面的“分享到 Minipad”);0.5.6 起图片和文件也能分享进来,点文件链接用手机里的应用打开,还有「谁链接了这页」和长按「新建页面」用模板新建;0.5.9 起手机界面换成更适合手机的样子(页面标题放在正文上方、页面大纲、阅读时的整条底栏、重做的抽屉);0.5.12 起抽屉里的搜索能打拼音,也能搜全部笔记本的正文,点一行跳到那一处。安装、配置与真机测试说明见 [Android 开发文档](docs/android.md)。
 
 ---
 
@@ -632,7 +632,7 @@ cargo fmt --check --manifest-path src-tauri/Cargo.toml                          
 cargo clippy --all-targets --manifest-path src-tauri/Cargo.toml -- -D warnings    # 代码检查
 ```
 
-GitHub Actions 不再跑这些检查,推送前请在本地跑一遍;界面由人工试用安装包验证。
+`npm run check` 会一次跑完上面除了性能基准以外的几项(还有版本号和 CHANGELOG 的检查),最后列出哪几步没过。GitHub Actions 不再跑这些检查,开 PR 前请在本地跑一遍;界面由人工试用安装包验证。
 
 界面测试用 [Playwright](https://playwright.dev) 驱动 Chromium,第一次运行前需要装一次浏览器:`npx playwright install chromium`。
 
@@ -687,6 +687,7 @@ Rust 格式和 clippy、cargo 测试、界面测试、性能基准、WebDAV 联�
 ```
 minipad-next/
 ├─ README.md                 本文档
+├─ CLAUDE.md                 给 Claude 会话的开发说明(开 PR 前跑 npm run check,不往 Actions 里加检查)
 ├─ CHANGELOG.md              更新记录
 ├─ package.json              npm 脚本和前端依赖
 ├─ app-icon.svg              程序图标源文件
@@ -694,6 +695,7 @@ minipad-next/
 │  ├─ prepare.mjs            构建前准备(复制第三方库,打包 Milkdown)
 │  ├─ milkdown.mjs           打包 Milkdown 编辑器的入口
 │  ├─ check-version.mjs      核对各处的版本号是否一致(CI 用)
+│  ├─ check.mjs              一次跑完全部检查(npm run check),开 PR 前在本地跑
 │  ├─ release-notes.mjs      从 CHANGELOG.md 取出某个版本的说明,自动发布时用
 │  ├─ serve.mjs              在浏览器里预览界面(npm run preview,界面测试也用它)
 │  ├─ bench.mjs              页面很多时的性能基准(npm run bench)
