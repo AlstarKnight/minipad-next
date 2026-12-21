@@ -616,6 +616,15 @@ html[data-mobile] .template-option.off { opacity: .45; }
 /* 标题折叠关着时,三角颜色用不上 */
 html[data-mobile] .hfold-option.off { opacity: .45; }
 
+/* 搜索正文(0.5.12):页面名单下面列出正文里找到的行,第一行是页面名(别的笔记本写上是哪本)和第几行,下面是那一行,搜的字标出来 */
+html[data-mobile] .text-hits { display: grid; gap: 2px; margin: 10px 0 4px; }
+html[data-mobile] .text-hits-heading { margin: 4px 14px 2px; color: var(--subtle); font-size: 12px; font-weight: 600; }
+html[data-mobile] .text-hits .text-hit { display: grid; gap: 2px; width: 100%; min-height: 44px; padding: 6px 14px; border: 0; border-radius: 12px;
+  background: transparent; color: var(--ink); text-align: left; overflow-wrap: anywhere; }
+html[data-mobile] .text-hits .text-hit:active { background: var(--soft-accent); }
+html[data-mobile] .text-hits .th-where { font-size: 14px; font-weight: 600; }
+html[data-mobile] .text-hits .th-line { color: var(--subtle); font-size: 13px; line-height: 1.4; }
+html[data-mobile] .text-hits mark { border-radius: 3px; background: var(--soft-accent); color: inherit; font-weight: 650; }
 /* 谁链接了这页(0.5.6):每个页面一块,页面名下面是链接所在的那几行;名字和那一行太长时换行,不截断 */
 html[data-mobile] .backlinks-list { display: grid; gap: 10px; margin-top: 8px; }
 html[data-mobile] .backlinks-list .bl-item { display: grid; gap: 0; padding: 6px 10px; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); }

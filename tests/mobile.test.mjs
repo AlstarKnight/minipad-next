@@ -148,6 +148,26 @@ async function open({ colorScheme, keyboard, look = { ui: "classic" }, sharedCol
           calls.linkBodies = (calls.linkBodies || 0) + 1;
           return disk.flatMap((b) => b.notes.filter((n) => n.content.includes("[[")).map((n) => ({ book: b.name, name: n.name, content: n.content })));
         }
+        // 搜索正文(0.5.12):和 Rust 一样不分大小写,当前笔记本在前,每页最多 3 行,nth 是这一页前面一共有几处
+        if (command === "mobile_search_text") {
+          calls.textSearches = (calls.textSearches || 0) + 1;
+          const q = args.query.trim().toLowerCase();
+          const hits = [];
+          if (!q) return hits;
+          for (const b of [...disk].sort((x, y) => (x.name !== args.book) - (y.name !== args.book))) {
+            for (const n of b.notes) {
+              let nth = 0;
+              let kept = 0;
+              n.content.split("\n").forEach((line, i) => {
+                const count = line.toLowerCase().split(q).length - 1;
+                if (!count) return;
+                if (kept++ < 3) hits.push({ book: b.name, name: n.name, line: i + 1, nth, text: line.trim() });
+                nth += count;
+              });
+            }
+          }
+          return hits.slice(0, 100);
+        }
         if (command === "mobile_read_colors") return window.__mobileTest.colors;
         if (command === "mobile_write_colors") {
           const changed = JSON.stringify(window.__mobileTest.colors) !== JSON.stringify(args.colors);
@@ -375,6 +395,54 @@ test("unknown HTML keeps the lossless Markdown source fallback", async () => {
     await page.locator("#source").fill(content + "\n新的说明");
     await page.waitForFunction(() => window.__mobileTest.disk[0].notes[2].content.endsWith("新的说明"));
     assert.equal(await page.evaluate(() => window.__mobileTest.disk[0].notes[2].content), content + "\n新的说明");
+    assert.deepEqual(errors, []);
+  } finally {
+    await context.close();
+  }
+});
+
+test("drawer search finds page names by pinyin and body text in every notebook; tapping a line jumps to it", async () => {
+  const { context, page, errors } = await open();
+  try {
+    await page.evaluate(() => {
+      const disk = window.__mobileTest.disk;
+      disk[0].notes.push({ name: "会议记录", content: "讨论\n这次 发布 时间", unreadable: false });
+      disk.push({ name: "工作", notes: [{ name: "开发计划", content: "下周发布\n其他", unreadable: false }] });
+    });
+    await page.click("#refresh");
+    await page.click("#open-drawer");
+    const pages = () => page.locator("#notes-list button[data-page]").evaluateAll((rows) => rows.map((r) => r.dataset.page));
+    const hitRows = () => page.locator("#text-hits .th-where").allTextContents();
+
+    // 页面名:打拼音首字母也能找到
+    await page.fill("#note-filter", "hyjl");
+    assert.deepEqual(await pages(), ["会议记录"]);
+
+    // 正文:全部笔记本都找,当前笔记本在前;别的笔记本写上名字,搜的字标出来
+    await page.fill("#note-filter", "发布");
+    await page.locator("#text-hits .text-hit").nth(1).waitFor();
+    assert.deepEqual(await hitRows(), ["会议记录 · 第 2 行", "开发计划 · 工作 · 第 1 行"]);
+    assert.deepEqual(await page.locator("#text-hits mark").allTextContents(), ["发布", "发布"]);
+
+    // 别的笔记本里名字对得上的页面也列出来
+    await page.fill("#note-filter", "kfjh");
+    await page.waitForFunction(() => document.querySelector("#text-hits .th-where")?.textContent === "开发计划 · 工作 · 页面名");
+    assert.deepEqual(await pages(), []);
+
+    // 点正文里的一行:换到那个笔记本的那一页,抽屉关上,查找栏选中那一处(不弹键盘)
+    await page.fill("#note-filter", "发布");
+    await page.locator("#text-hits .text-hit").filter({ hasText: "开发计划" }).click();
+    await page.waitForFunction(() => document.getElementById("page-title").textContent === "开发计划");
+    assert.equal(await page.locator("#mobile-drawer").isVisible(), false);
+    assert.equal(await page.locator("#find-panel").isVisible(), true);
+    assert.equal(await page.inputValue("#find-input"), "发布");
+    assert.equal(await page.locator("#find-count").textContent(), "1 / 1");
+    assert.notEqual(await page.evaluate(() => document.activeElement?.id), "find-input");
+
+    // 清空搜索框:正文这一块收起来
+    await page.click("#open-drawer");
+    await page.fill("#note-filter", "");
+    assert.equal(await page.locator("#text-hits").isVisible(), false);
     assert.deepEqual(errors, []);
   } finally {
     await context.close();

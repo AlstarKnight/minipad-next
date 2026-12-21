@@ -158,7 +158,7 @@
       <div class="section-heading"><h3 id="pages-heading">页面</h3><div class="heading-actions"><button id="sort-notes" type="button" aria-pressed="false" aria-label="调整页面顺序">排序</button><button id="delete-note" type="button" aria-label="删除当前页面" disabled>删除</button><button id="add-note" type="button" aria-label="新建页面">＋ 新建</button></div></div>
       <label class="search-wrap">
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/></svg>
-        <input id="note-filter" placeholder="搜索当前笔记本的页面" aria-label="筛选页面" autocomplete="off">
+        <input id="note-filter" placeholder="搜索页面名和正文，可以打拼音" aria-label="搜索页面" autocomplete="off">
       </label>
       <!-- 简洁布局的目录树:笔记本和页面在一棵树里 -->
       <div class="tree-heading">
@@ -168,6 +168,8 @@
       </div>
       <p id="sort-hint" class="sheet-note sort-hint" hidden>按住页面右边的 ⠿ 上下拖动，松手就保存；排好了点「完成」。</p>
       <div id="notes-list" class="note-list"></div>
+      <!-- 搜索正文(0.5.12):搜索框里有字时,列出正文里找到的行和别的笔记本里名字对得上的页面 -->
+      <div id="text-hits" class="text-hits" aria-label="正文里找到" hidden></div>
       <select id="note" aria-label="选择页面" class="test-select"></select>
     </section>
     <section class="drawer-section sync-section" aria-label="WebDAV 同步">

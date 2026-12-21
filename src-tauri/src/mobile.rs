@@ -176,6 +176,17 @@ fn mobile_link_bodies(app: AppHandle) -> Result<Vec<LinkBody>, String> {
         .collect())
 }
 
+/// 搜索正文(0.5.12):抽屉里的搜索框打字停一下以后,在全部笔记本的页面正文里找,当前笔记本在前
+#[tauri::command(async)]
+fn mobile_search_text(
+    app: AppHandle,
+    book: String,
+    query: String,
+) -> Result<Vec<notes::TextHit>, String> {
+    let _order = notes::io_order();
+    notes::search_text(&root(&app)?, &book, &query, 100)
+}
+
 #[derive(Serialize)]
 struct SaveResult {
     conflict_name: Option<String>,
@@ -693,6 +704,7 @@ pub fn run() {
             mobile_set_page_order,
             mobile_link_pages,
             mobile_link_bodies,
+            mobile_search_text,
             mobile_read_colors,
             mobile_write_colors,
             mobile_save_note,
