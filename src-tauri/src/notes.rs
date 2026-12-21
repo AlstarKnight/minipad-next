@@ -825,6 +825,132 @@ pub fn index_books(root: &Path) -> Result<Vec<BookIndex>, String> {
     Ok(books)
 }
 
+/// 手机端搜索正文(0.5.12)找到的一行:哪个笔记本的哪一页、第几行、是这一页的第几处(从 0 数,
+/// 打开页面后用查找栏跳过去)、那一行的文字(太长时只留找到的地方附近)
+#[cfg(any(mobile, test))]
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct TextHit {
+    pub book: String,
+    pub name: String,
+    pub line: usize,
+    pub nth: usize,
+    pub text: String,
+}
+
+/// 每页最多列几行
+#[cfg(any(mobile, test))]
+const HITS_PER_PAGE: usize = 3;
+
+/// 每个字只换成它小写的第一个字,不分大小写比较时一个字还是一个字,位置对得上
+#[cfg(any(mobile, test))]
+fn fold(s: &str) -> Vec<char> {
+    s.chars()
+        .map(|c| c.to_lowercase().next().unwrap_or(c))
+        .collect()
+}
+
+/// 一行里不分大小写找 query(已经 fold 过),返回每一处开头的位置(按字数,不重叠)
+#[cfg(any(mobile, test))]
+fn find_in_line(line: &[char], query: &[char]) -> Vec<usize> {
+    let mut found = Vec::new();
+    if query.is_empty() || line.len() < query.len() {
+        return found;
+    }
+    let mut i = 0;
+    while i + query.len() <= line.len() {
+        if line[i..i + query.len()] == *query {
+            found.push(i);
+            i += query.len();
+        } else {
+            i += 1;
+        }
+    }
+    found
+}
+
+/// 列出来的那一行:去掉两头空白;太长时从找到的地方前面 20 个字开始取 80 个字,截掉的地方写 …
+#[cfg(any(mobile, test))]
+fn snippet(line: &str, at: usize) -> String {
+    const BEFORE: usize = 20;
+    const WIDTH: usize = 80;
+    let chars: Vec<char> = line.chars().collect();
+    let lead = chars.iter().take_while(|c| c.is_whitespace()).count();
+    let trail = chars.iter().rev().take_while(|c| c.is_whitespace()).count();
+    let end = chars.len().saturating_sub(trail).max(lead);
+    let body = &chars[lead..end];
+    let at = at.saturating_sub(lead).min(body.len());
+    if body.len() <= WIDTH {
+        return body.iter().collect();
+    }
+    let start = at.saturating_sub(BEFORE).min(body.len() - WIDTH);
+    let mut out = String::new();
+    if start > 0 {
+        out.push('…');
+    }
+    out.extend(&body[start..start + WIDTH]);
+    if start + WIDTH < body.len() {
+        out.push('…');
+    }
+    out
+}
+
+/// 一页里找到的行:(第几行,从 1 数;第几处,从 0 数;那一行的文字),最多 HITS_PER_PAGE 行
+#[cfg(any(mobile, test))]
+fn search_page(text: &str, query: &[char]) -> Vec<(usize, usize, String)> {
+    let mut hits = Vec::new();
+    let mut nth = 0;
+    for (i, line) in text.lines().enumerate() {
+        let found = find_in_line(&fold(line), query);
+        if let Some(&first) = found.first() {
+            if hits.len() < HITS_PER_PAGE {
+                hits.push((i + 1, nth, snippet(line, first)));
+            }
+            nth += found.len();
+        }
+    }
+    hits
+}
+
+/// 手机端在全部笔记本的页面正文里找(0.5.12):不分大小写,当前笔记本的页面在前,一共最多 limit 行。
+/// 页面是用到时才读的,所以只在搜索时让 Rust 读一遍;读不出来的页面跳过
+#[cfg(any(mobile, test))]
+pub fn search_text(
+    root: &Path,
+    first_book: &str,
+    query: &str,
+    limit: usize,
+) -> Result<Vec<TextHit>, String> {
+    let query = fold(query.trim());
+    let mut out = Vec::new();
+    if query.is_empty() {
+        return Ok(out);
+    }
+    let mut books = index_books(root)?;
+    // 当前笔记本排最前,其余按原来的顺序
+    books.sort_by_key(|b| b.name != first_book);
+    for book in books {
+        let dir = book_dir(root, &book.name)?;
+        for name in book.notes {
+            let Ok((text, _)) = read_page(&dir, &name) else {
+                continue;
+            };
+            for (line, nth, text) in search_page(&text, &query) {
+                if out.len() >= limit {
+                    return Ok(out);
+                }
+                out.push(TextHit {
+                    book: book.name.clone(),
+                    name: name.clone(),
+                    line,
+                    nth,
+                    text,
+                });
+            }
+        }
+    }
+    Ok(out)
+}
+
 /// 手机端打开一页时才读它;读不出来或内容损坏的页面和 load_books 一样只读
 #[cfg(any(mobile, test))]
 #[derive(Serialize, Clone, Debug, PartialEq)]
@@ -1732,6 +1858,65 @@ mod tests {
             .collect();
         v.sort();
         v
+    }
+
+    #[test]
+    fn search_text_finds_lines_in_every_book_current_book_first() {
+        let root = temp_dir("search-text");
+        fs::write(
+            note_path(&root, "默认页"),
+            "第一行 Apple\n没有\napple pie and APPLE",
+        )
+        .unwrap();
+        let work = create_book(&root, "工作").unwrap();
+        let dir = book_dir(&root, &work).unwrap();
+        fs::write(note_path(&dir, "周报"), "  这周 apple 到货  ").unwrap();
+        fs::write(note_path(&dir, "无关"), "nothing here").unwrap();
+
+        let hits = search_text(&root, "工作", "APPLE", 100).unwrap();
+        let brief: Vec<(&str, &str, usize, usize, &str)> = hits
+            .iter()
+            .map(|h| {
+                (
+                    h.book.as_str(),
+                    h.name.as_str(),
+                    h.line,
+                    h.nth,
+                    h.text.as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            brief,
+            vec![
+                ("工作", "周报", 1, 0, "这周 apple 到货"),
+                ("", "默认页", 1, 0, "第一行 Apple"),
+                // 第三行有两处,nth 数的是这一页前面一共有几处
+                ("", "默认页", 3, 1, "apple pie and APPLE"),
+            ]
+        );
+        // 一共最多 limit 行;空的搜索词什么都不找
+        assert_eq!(search_text(&root, "", "apple", 2).unwrap().len(), 2);
+        assert!(search_text(&root, "", "  ", 100).unwrap().is_empty());
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn search_page_keeps_three_lines_and_cuts_long_lines_around_the_hit() {
+        let query = fold("会议");
+        let text = "会议一\n会议二\n会议三\n会议四";
+        let hits = search_page(text, &query);
+        assert_eq!(hits.len(), HITS_PER_PAGE);
+        assert_eq!(hits[2], (3, 2, "会议三".to_string()));
+
+        let long = format!("{}会议{}", "前".repeat(50), "后".repeat(100));
+        let hits = search_page(&long, &query);
+        let cut = &hits[0].2;
+        assert!(cut.starts_with('…') && cut.ends_with('…'));
+        assert!(cut.contains("会议"));
+        assert_eq!(cut.chars().count(), 82);
+        // 不分大小写时一个字还是一个字:İ 的小写是两个字,也不会错位
+        assert_eq!(find_in_line(&fold("İa ab"), &fold("AB")), vec![3]);
     }
 
     #[test]

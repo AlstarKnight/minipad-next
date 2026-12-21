@@ -10,6 +10,7 @@ import { makeSharedColorTools, setColorLibrarySaver, refreshSharedColors } from 
 import { ask, askText, closeDialog, closeMenu, dialogOpen, openMenu, toast } from "./ui.js";
 import { setPageLinkHost, pageNamesChanged, applyPageLinkSettings, linkIndex, linkPosition } from "./pagelinkview.js";
 import { resolveTarget, retarget, fileName, backlinks } from "./pagelinks.js";
+import { nameScore, termsOf } from "./match.js";
 import { BOOK_ICONS, bookIcon, iconColor } from "./bookicons.js";
 import { applyExpandSettings, setExpandHost } from "./expand.js";
 import { DEFAULT_SHARE_PAGE, SHARE_PAGE_NAME, shareLines, shareBlock, insertShare, shareSkippedText } from "./share.js";
@@ -167,6 +168,8 @@ function toggleDrawer(open) {
   backdrop.hidden = !open;
   el("open-drawer").setAttribute("aria-expanded", String(open));
   if (open) {
+    // 关着的时候页面可能改过,打开时正文重新搜一遍
+    textQuery = null;
     renderDrawer();
     el("close-drawer").focus();
   } else {
@@ -177,6 +180,11 @@ function toggleDrawer(open) {
 // 抽屉里显示的东西(笔记本、页面名单、筛选词、界面风格)没变时不重建,只挪当前页的高亮:
 // 每换一页都要画两次,几千页时重建一次要几百毫秒
 let drawerKey = "";
+// 搜索正文(见 scheduleTextSearch):上次搜的(当前笔记本和搜索词),没变就不再搜
+let textQuery = null; // 上次搜的(当前笔记本和搜索词),没变就不再搜
+let textTimer = 0;
+let textSeq = 0;
+let textHits = [];
 // 抽屉里每个页面的那一行(按页面名)
 const drawerRows = new Map();
 
@@ -192,6 +200,7 @@ function markDrawerPage() {
 }
 
 function renderDrawer() {
+  scheduleTextSearch();
   const bookName = currentBook;
   const book = books.find((b) => b.name === bookName);
   // 语雀纸感和简洁布局:页面列表是目录树,笔记本一行一行排下来,当前笔记本的页面缩进排在它下面。
@@ -289,10 +298,13 @@ function bookMark(b) {
   return mark;
 }
 
+// 页面名对得上搜索框里的每个词(0.5.12 起也能打拼音:全拼、首字母或混着打,和电脑版的 Ctrl+P 一样)
+const nameMatches = (name, terms) => terms.every((t) => nameScore(name, t) > 0);
+
 // 当前笔记本里和搜索框对得上的页面;排序时每行右边有拖动的把手,点了不打开
 function pageButtons(book, bookName, className) {
-  const query = sorting ? "" : el("note-filter").value.trim().toLowerCase();
-  const notes = (book?.notes || []).filter((n) => n.name.toLowerCase().includes(query));
+  const terms = sorting ? [] : termsOf(el("note-filter").value);
+  const notes = (book?.notes || []).filter((n) => nameMatches(n.name, terms));
   const out = [];
   for (const n of notes) {
     const button = document.createElement("button");
@@ -328,6 +340,103 @@ function pageButtons(book, bookName, className) {
     out.push(empty);
   }
   return out;
+}
+
+// ---- 搜索正文(0.5.12):搜索框里打字停一下,让 Rust 在全部笔记本的页面正文里找(页面是用到时才读的,
+// 平时不读);列在页面名单下面,还有别的笔记本里名字对得上的页面。点一行打开那一页,查找栏跳到那一处 ----
+const TEXT_LIMIT = 100; // 和 mobile_search_text 一次最多给的行数一样
+function scheduleTextSearch() {
+  if (drawer.hidden) return;
+  const query = sorting ? "" : el("note-filter").value.trim();
+  const key = currentBook + "\n" + query;
+  if (key === textQuery) return;
+  textQuery = key;
+  clearTimeout(textTimer);
+  const seq = ++textSeq;
+  if (!query) {
+    textHits = [];
+    el("text-hits").hidden = true;
+    el("text-hits").replaceChildren();
+    return;
+  }
+  textTimer = setTimeout(async () => {
+    let hits = null;
+    let failed = "";
+    try {
+      await flush();
+      hits = await invoke("mobile_search_text", { book: currentBook, query });
+    } catch (error) {
+      failed = String(error);
+    }
+    if (seq === textSeq) showTextHits(query, hits || [], failed);
+  }, 250);
+}
+
+// text 里每一处 query(不分大小写)放进 <mark>
+function markedText(text, query) {
+  const lower = text.toLowerCase();
+  const q = query.toLowerCase();
+  const parts = [];
+  let i = 0;
+  for (let at = lower.indexOf(q); q && at >= 0; at = lower.indexOf(q, i)) {
+    parts.push(text.slice(i, at));
+    const mark = document.createElement("mark");
+    mark.textContent = text.slice(at, at + q.length);
+    parts.push(mark);
+    i = at + q.length;
+  }
+  parts.push(text.slice(i));
+  return parts;
+}
+
+function showTextHits(query, hits, failed) {
+  const terms = termsOf(query);
+  // 别的笔记本里名字对得上的页面(当前笔记本的已经在上面的名单里)
+  const named = books
+    .filter((b) => b.name !== currentBook)
+    .flatMap((b) => b.notes.filter((n) => nameMatches(n.name, terms)).map((n) => ({ book: b.name, name: n.name, line: 0, nth: 0, text: "" })))
+    .slice(0, 30);
+  textHits = [...named, ...hits];
+  const heading = document.createElement("h3");
+  heading.className = "text-hits-heading";
+  heading.textContent = "正文里找到";
+  const rows = textHits.map((h, i) => {
+    const row = document.createElement("button");
+    row.type = "button";
+    row.className = "text-hit";
+    row.dataset.hit = String(i);
+    const where = document.createElement("span");
+    where.className = "th-where";
+    where.textContent = h.name + (h.book !== currentBook ? " · " + bookLabel(h.book) : "") + (h.line ? ` · 第 ${h.line} 行` : " · 页面名");
+    row.append(where);
+    if (h.line) {
+      const line = document.createElement("span");
+      line.className = "th-line";
+      line.append(...markedText(h.text, query));
+      row.append(line);
+    }
+    return row;
+  });
+  const note = document.createElement("p");
+  note.className = "drawer-empty";
+  note.textContent = failed ? "搜索正文失败：" + failed
+    : !rows.length ? "正文里也没有找到"
+    : hits.length >= TEXT_LIMIT ? `只列出前 ${TEXT_LIMIT} 处，多打几个字可以缩小范围` : "";
+  el("text-hits").replaceChildren(heading, ...rows, ...(note.textContent ? [note] : []));
+  el("text-hits").hidden = false;
+}
+
+// 打开那一页;正文里的那一处用查找栏选中并滚过去(不弹键盘),查找栏里可以接着找上一处、下一处
+async function openTextHit(hit, query) {
+  await refresh(hit.book, hit.name);
+  if (selected?.book !== hit.book || selected.name !== hit.name) return;
+  toggleDrawer(false);
+  if (!hit.line || selected.sourceOnly || !view) return;
+  findInput.value = query;
+  findPanel.hidden = false;
+  const found = findHits().length;
+  findIndex = Math.min(hit.nth, found - 1) - 1;
+  navigateFind(1);
 }
 
 function render() {
@@ -589,6 +698,11 @@ el("book-title").addEventListener("click", () => toggleDrawer(true));
 el("close-drawer").addEventListener("click", () => toggleDrawer(false));
 backdrop.addEventListener("click", () => toggleDrawer(false));
 el("note-filter").addEventListener("input", renderDrawer);
+el("text-hits").addEventListener("click", (e) => {
+  const row = e.target.closest("button[data-hit]");
+  const hit = row && textHits[Number(row.dataset.hit)];
+  if (hit) void openTextHit(hit, el("note-filter").value.trim());
+});
 document.addEventListener("keydown", (e) => {
   // 输入法正在拼字时按的回车、Esc 是给输入法的
   if (e.isComposing || e.keyCode === 229) return;
