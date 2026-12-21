@@ -154,3 +154,23 @@ export function colorAt(state, markName) {
   if (!empty) state.doc.nodesBetween(from, to, (n) => { found ||= n.isText && type.isInSet(n.marks); });
   return found ? found.attrs.color ?? found.attrs.bg : "";
 }
+
+// 选中的文字(或光标处)用了哪几种颜色,颜色面板标当前颜色用(0.5.11):
+// 光标处没有颜色是 [];选区里没上色的字算 "",所以有的上色有的没有也是两种;写法不同的同一个颜色算一种
+export function colorsIn(state, markName) {
+  const type = state.schema.marks[markName];
+  if (!type) return [];
+  const { $from, from, to, empty } = state.selection;
+  const colorOf = (marks) => {
+    const mark = type.isInSet(marks);
+    const value = mark ? mark.attrs.color ?? mark.attrs.bg : "";
+    return tidyAccent(value) || value;
+  };
+  if (empty) {
+    const value = colorOf(state.storedMarks || $from.marks());
+    return value ? [value] : [];
+  }
+  const found = new Set();
+  state.doc.nodesBetween(from, to, (n) => { if (n.isText) found.add(colorOf(n.marks)); });
+  return [...found];
+}

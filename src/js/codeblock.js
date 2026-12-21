@@ -161,6 +161,8 @@ const titleColorMenu = {
     const shared = makeSharedColorTools({
       id: "text_color",
       getValue: () => owner.node.attrs.title_color || "#d9822b",
+      getCurrent: () => (owner.node.attrs.title_color ? [owner.node.attrs.title_color] : []),
+      noneButton: clear,
       onApply: pick,
       previewMode: "text",
     });
@@ -626,8 +628,7 @@ class CodeBlockView {
     if (theme) this.dom.dataset.codeTheme = theme;
     else delete this.dom.dataset.codeTheme;
     this.themeBtn.title = `代码配色:${themeName(theme)}`;
-    this.themeBtn.disabled = !this.view.editable;
-    this.titleColorBtn.disabled = !this.view.editable;
+    this.syncEditable();
     // 标题和色块按钮都用这个颜色
     this.title.style.cssText = title_color ? colorStyle(title_color) : "";
     if (title_color) this.titleColorBtn.style.setProperty("--tc", title_color);
@@ -646,6 +647,12 @@ class CodeBlockView {
     // 编辑器这时还没把新内容放进代码块,现在量是白量:等内容放进页面以后再量行号的位置,一帧只量一次
     this.paintFolded(this.foldOverride ?? this.node.attrs.folded, false);
     queueLines(this);
+  }
+
+  // 只读时配色和标题颜色按钮不能点
+  syncEditable() {
+    this.themeBtn.disabled = !this.view.editable;
+    this.titleColorBtn.disabled = !this.view.editable;
   }
 
   update(node) {
@@ -681,6 +688,18 @@ export const codeBlockView = $prose(
   () =>
     new Plugin({
       props: { nodeViews: { code_block: (node, view, getPos) => new CodeBlockView(node, view, getPos) } },
+      // 编辑器在只读和能编辑之间切换时文档没变,代码块不会重画,顶栏按钮还停在建出来时的样子,在这里跟着改。
+      // 手机上读进一页时编辑器先只读、读完才能编辑,以前这一页代码块的配色和标题颜色按钮就一直点不了(0.5.11)
+      view(view) {
+        let editable = view.editable;
+        return {
+          update(view) {
+            if (view.editable === editable) return;
+            editable = view.editable;
+            for (const code of view.dom.querySelectorAll(".codeblock > pre > code")) blockOfCode.get(code)?.syncEditable();
+          },
+        };
+      },
     }),
 );
 

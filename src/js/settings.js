@@ -197,6 +197,7 @@ export function openSettings() {
   $("#set-color-open").value = ["solid", "gradient", "material", "follow"].includes(s.color_open_tab) ? s.color_open_tab : "remember";
   $("#set-gradient-shape").value = ["bar", "round"].includes(s.gradient_shape) ? s.gradient_shape : "square";
   $("#set-gradient-names").checked = s.gradient_names !== false;
+  $("#set-color-hover-card").checked = s.color_hover_card !== false;
   accentColor.show(s.accent || "");
   $("#set-mini").checked = s.mini_enabled !== false;
   $("#set-mini-top").checked = s.mini_on_top !== false;
@@ -368,6 +369,7 @@ const colorPreview = () => $("#settings").hidden ? null : {
   color_open_tab: $("#set-color-open").value,
   gradient_shape: $("#set-gradient-shape").value,
   gradient_names: $("#set-gradient-names").checked,
+  color_hover_card: $("#set-color-hover-card").checked,
 };
 // ---- 颜色选择:预设色块 + 共用的单一多节点自定义编辑器 ----
 // 强调色和贴边标识的颜色共用。空字符串是第一个色块(默认橙色 / 跟随强调色)
@@ -771,7 +773,7 @@ export function saveSettings(next, { migrateNotes = false } = {}) {
     state.settings = await api.invoke("save_settings", { settings: merged, migrateNotes: dirChanged && migrateNotes });
     applySettings();
     // 换了笔记文件夹时可能换上了那边的颜色库
-    if (dirChanged || ["quick_color_limit", "quick_gradient_limit", "quick_material_limit", "color_layout", "gradient_shape", "gradient_names"].some((key) => key in changed)) refreshSharedColors();
+    if (dirChanged || ["quick_color_limit", "quick_gradient_limit", "quick_material_limit", "color_layout", "gradient_shape", "gradient_names", "color_hover_card"].some((key) => key in changed)) refreshSharedColors();
     // 颜色库存进了笔记文件夹，过一会儿同步到手机
     if (["color_library", "material_library", "quick_colors"].some((key) => key in changed)) document.dispatchEvent(new Event("webdav-saved"));
     if (dirChanged) await reload();
@@ -826,6 +828,7 @@ async function submitSettings() {
     color_open_tab: $("#set-color-open").value,
     gradient_shape: $("#set-gradient-shape").value,
     gradient_names: $("#set-gradient-names").checked,
+    color_hover_card: $("#set-color-hover-card").checked,
     tab_style: $("#set-tab-style").value,
     font_size: Math.min(28, Math.max(10, Number($("#set-font").value) || 14)),
     notes_dir: $("#set-dir").value.trim(),
@@ -1006,7 +1009,7 @@ export function bindSettings() {
   $("#set-save").addEventListener("click", submitSettings);
   $("#set-block-enabled").addEventListener("change", () => { $("#set-block-context").disabled = !$("#set-block-enabled").checked; });
   $("#set-heading-fold").addEventListener("change", updateHeadingFoldOptions);
-  for (const id of ["#set-quick-limit", "#set-quick-gradient-limit", "#set-quick-material-limit", "#set-color-layout", "#set-gradient-shape", "#set-gradient-names"]) {
+  for (const id of ["#set-quick-limit", "#set-quick-gradient-limit", "#set-quick-material-limit", "#set-color-layout", "#set-gradient-shape", "#set-gradient-names", "#set-color-hover-card"]) {
     $(id).addEventListener("input", refreshSharedColors);
   }
   // 分类:点一下换过去;焦点在分类上时,上下(分类在上面时左右)方向键换到相邻的一类,Home / End 换到第一类和最后一类
