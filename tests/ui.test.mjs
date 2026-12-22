@@ -5847,7 +5847,22 @@ describe("0.3.10: trash, backup notes, import staging, quick switch, pinned tabs
       "<span style=\"color: red\">\n\npara1\n\npara2\n\n</span>\n\nafter",
       "a\n\n```\n# inside\n\n# still inside",
       "````\n```\n# in\n\n# in\n````\n\n# out",
-      "$$\na\n\n# b\n$$"
+      "$$\na\n\n# b\n$$",
+      // 下面这些是随机拼页面比出来的(见下一个测试)
+      "- a\n  ```\n  code\n```\n\n# in code\n\n```",
+      "<div>\n```\n\n# h\n```\n\n# in code",
+      "- ```\n  code\n\n\n> quote",
+      "1. a\n\n   ~~~\n   code\n\n> quote",
+      "text\n2. ```\n   text\n   ```\n\n# in code",
+      "- <!-- c\n\n> quote",
+      "[a\\]b]: https://example.com\n\n[a\\]b]\n\n# h",
+      "[a\nb]: https://example.com\n\n[a b]\n\n# h",
+      "```js\u2028x\n\n# in code\n```\n\nend",
+      "a\r\n\r\n```\r\n# b\r\n\r\n# c\r\n```\r\n",
+      "a\n\n\uFEFF# b\n\nc",
+      // 制表符后面的列数和字数不一样:缩进两格的已经不在列表项里了
+      "-\t```\n  code\n  ```\n\n# in code",
+      "a\n\nb\r```\n# c\n\n# in code\n```"
     ];
     const out = await h.p.evaluate(async (samples) => {
       const { parse } = await import("./js/editor.js");
@@ -5865,6 +5880,42 @@ describe("0.3.10: trash, backup notes, import staging, quick switch, pinned tabs
     }, samples);
     assert.deepEqual(out.differ, [], "typeset block by block, the same as the whole page");
     assert.deepEqual(out, { differ: [], blocks: 80, first: 80, second: 1, whole: true, same: true });
+  });
+
+  ui("page history: pages put together at random come out the same block by block as whole", async (h) => {
+    const out = await h.p.evaluate(async () => {
+      const { parse } = await import("./js/editor.js");
+      const { blockParser, splitBlocks } = await import("./js/pagediff.js");
+      const lines = [
+        "text", "一段文字", "# h", "   ## h", "- a", "* b", "+ c", "1. one", "2) two", "10. ten", "-", "  - nested", "  in item", "    code line", "\ttab", "- [ ] todo", "- # h", "- > q",
+        "> quote", ">", "> - a", "> [!fold]- 折叠", "```", "```js", "````", "~~~", "  ```", "   ~~~", "    ```", "- ```", "1. ~~~", "- - ```", "> ```", "- > ```", "-\t```", "``` a`b", "```\u2028x",
+        "---", "===", "* * *", "| a | b |", "| - | - |", "| 1 | 2 |", "<br />", "<div>", "</div>", "- <div>", "<details>", "<!--", "-->", "- <!--", "<pre>", "- <pre>", "<x-y>",
+        '<span style="color: red">红</span>字', '<span style="color: red">', "</span>", "- </span>", "[x]: https://e.com", "[x]", "[a", "b]: https://e.com", "[a b]", "[a\\]b]: u", "[a\\]b]", "text[^1]", "[^1]: note", "[[页面]]: 说明",
+        "**粗**字", "**b", "`code", "a\\", "a  ", "　　段落", "\uFEFF# h", "$$",
+      ];
+      // 固定的种子:每次跑的都是同样的页面
+      let s = 1;
+      const random = () => {
+        s = (s + 0x6d2b79f5) | 0;
+        let t = Math.imul(s ^ (s >>> 15), 1 | s);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+      };
+      const pick = (list) => list[Math.floor(random() * list.length)];
+      const differ = [];
+      let split = 0;
+      for (let i = 0; i < 4000; i++) {
+        // 每页只用几种写法,碰在一起的机会多
+        const few = Array.from({ length: 3 + Math.floor(random() * 6) }, () => pick(lines));
+        const md = Array.from({ length: 3 + Math.floor(random() * 9) }, () => pick(few) + pick(["\n", "\n\n", "\n\n\n"])).join("");
+        if (!(splitBlocks(md)?.length > 1)) continue;
+        split++;
+        if (!blockParser(parse)(md).eq(parse(md))) differ.push(md);
+      }
+      return { differ: differ.slice(0, 5), split };
+    });
+    assert.deepEqual(out.differ, []);
+    assert.ok(out.split > 1000, `only ${out.split} pages were cut into blocks`);
   });
 
   ui("trash: a notebook comes back with its pages; from the settings the trash opens on top and Esc returns there; empty it all", { seed: seed({ "": { 首页: "hello" }, 旧的: { a: "1", b: "2" }, 工作: { 周报: "本周" } }) }, async (h) => {

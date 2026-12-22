@@ -345,45 +345,63 @@ export function pageDiff(from, to) {
 // ---------- 很长的页面的各个版本(0.5.16):一样的块只排一次 ----------
 // 看历史版本要把每个版本排一遍版(Markdown → 编辑器的文档),十几万字的页面一个版本要几百毫秒,20 个版本就是好几秒。
 // 各个版本和现在的内容大部分一样:按「空一行以后顶格写的一块」切开,一样的块直接用排好的。
-// 分开排和整篇排出来一样(测试里拿编辑器逐个比过);分开排可能不一样的写法(引用式链接和脚注的定义、
-// 能跨过空行的 HTML、单独一行的 <span> 颜色、缩进的代码块分不清在不在列表里)整篇一起排
-const BLANK = /^[ \t]*\r?$/;
+// 分开排和整篇排出来一样(测试里拿编辑器逐个比过,还随机拼了很多页);分开排可能不一样的写法(引用式链接和脚注的定义、
+// 能跨过空行的 HTML、单独一行的 <span> 颜色、看不准收没收尾的代码块)整篇一起排
+const BLANK = /^[ \t]*$/;
 // 空一行再写下一项还是同一个列表,不能从这里切
-const LIST_ITEM = /^(?:[-+*]|\d{1,9}[.)])(?:[ \t]|\r?$)/;
-const FENCE = /^( {0,3})(`{3,}|~{3,})(.*)$/;
-const FENCE_END = /^ {0,3}(`{3,}|~{3,})[ \t]*\r?$/;
-const DEFINITION = /^[ \t>*+\-\d.)]*\[[^\]\n]+\]:/;
-const HTML_BLOCK = /^ {0,3}(?:<(?:script|pre|style|textarea)(?:[\s>]|\r?$)|<!--|<\?|<![A-Za-z]|<!\[CDATA\[|<\/?span(?:\s[^>]*)?>[ \t]*\r?$)/i;
+const LIST_ITEM = /^(?:[-+*]|\d{1,9}[.)])(?:[ \t]|$)/;
+// 行首的缩进和列表记号。下面两个看的是去掉它以后的
+const LEAD = /^[ \t]*(?:(?:[-+*]|\d{1,9}[.)])[ \t]+)*/;
+const FENCE = /^(?:(`{3,})[^`]*|(~{3,})[^]*)$/;
+const HTML_BLOCK = /^(?:<(?:script|pre|style|textarea)(?:[\s>]|$)|<!--|<\?|<![A-Za-z]|<!\[CDATA\[|<\/?span(?:\s[^>]*)?>[ \t]*$)/i;
+const FENCE_END = /^( *)(`{3,}|~{3,})[ \t]*$/;
+// 「[名字]:」这样的定义。名字里可以有 \],也可以跨行(后一行就只有「…]:」)
+const DEFINITION = /^(?:[ \t>*+\-\d.)]*\[)?(?:\\[^]|[^[\]\\])*\]:/;
 
 /** 把 Markdown 切成能分开排版的几块(拼起来就是原文);有分开排可能不一样的写法时返回 null */
 export function splitBlocks(md) {
+  // 后端读文件时换行统一成 \n、去掉开头的 BOM,这两个字符平常不会有
+  if (/[\r\uFEFF]/.test(md)) return null;
   const out = [];
   let start = 0;
   let at = 0;
   let blank = true;
-  let fence = null; // 在代码块里:{ ch 围栏的字符, len 几个, indent 缩进 }
+  let html = false; // 这几行里有 < 开头的:可能是一段 HTML,到空行才完,里面的 ``` 不是代码块
+  let fence = null; // 在代码块里:{ mark 围栏, indent 它前面有几个字 }
   for (const line of md.split("\n")) {
     const here = at;
     at += line.length + 1;
     if (fence) {
+      // 不顶格的代码块可能在列表项里,缩进比它少的一行可能已经出了列表项(代码块也就完了);收尾的围栏缩进不一样时
+      // 也可能不算收尾。分不清,整篇排
+      if (!BLANK.test(line) && /^ */.exec(line)[0].length < fence.indent) return null;
       const end = FENCE_END.exec(line);
-      if (end && end[1][0] === fence.ch && end[1].length >= fence.len) fence = null;
-      // 缩进的围栏可能在列表项里,缩进比它少的一行可能已经出了列表项(代码块也就完了):分不清,整篇排
-      else if (fence.indent && !BLANK.test(line) && /^ */.exec(line)[0].length < fence.indent) return null;
+      if (end && end[2].startsWith(fence.mark)) {
+        if (end[1].length !== fence.indent) return null;
+        fence = null;
+      }
       blank = false;
       continue;
     }
     if (BLANK.test(line)) {
       blank = true;
+      html = false;
       continue;
     }
-    if (DEFINITION.test(line) || HTML_BLOCK.test(line)) return null;
+    const lead = LEAD.exec(line)[0];
+    const rest = line.slice(lead.length);
+    if (HTML_BLOCK.test(rest) || DEFINITION.test(line)) return null;
     if (blank && here > start && /^[^ \t]/.test(line) && !LIST_ITEM.test(line)) {
       out.push(md.slice(start, here));
       start = here;
     }
-    const f = FENCE.exec(line);
-    if (f && !(f[2][0] === "`" && f[3].includes("`"))) fence = { ch: f[2][0], len: f[2].length, indent: f[1].length };
+    if (rest[0] === "<") html = true;
+    const open = FENCE.exec(rest);
+    if (open) {
+      // 紧跟在一段字后面的「2. 」不是列表项(只有 1. 能接在字后面开始列表),后面的 ``` 也就不是代码块
+      if (html || lead.includes("\t") || (!blank && /\d/.test(lead))) return null;
+      fence = { mark: open[1] || open[2], indent: lead.length };
+    }
     blank = false;
   }
   out.push(md.slice(start));
@@ -399,7 +417,7 @@ export function blockParser(parse) {
     let doc = null;
     const nodes = [];
     for (const part of parts) {
-      if (/^[ \t\r\n]*$/.test(part)) continue; // 开头的空行
+      if (/^[ \t\n]*$/.test(part)) continue; // 开头的空行
       doc = done.get(part);
       if (!doc) done.set(part, (doc = parse(part)));
       doc.forEach((node) => nodes.push(node));

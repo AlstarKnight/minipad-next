@@ -807,6 +807,8 @@ pub fn drop_page_history(root: &Path, book: &str, name: &str) {
 /// 不在了的同名页面留下的,先删掉,免得这一页接手别的页面的历史;只改大小写时(Windows 上是同一个文件夹)直接改名
 fn move_history(from: &Path, to: &Path) -> Result<(), String> {
     if !from.is_dir() {
+        // 这一页自己没有历史(比如刚新建就改名),也不接手新位置上留着的(0.5.16)
+        let _ = fs::remove_dir_all(to);
         return Ok(());
     }
     let same = from.to_string_lossy().to_lowercase() == to.to_string_lossy().to_lowercase();
@@ -2367,6 +2369,42 @@ mod tests {
         drop_page_history(&root, &work, "../../重要");
         drop_page_history(&root, "..", "重要");
         assert!(note_path(&other, "页").exists());
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_page_without_history_takes_none_when_it_gets_the_name_of_a_page_deleted_outside() {
+        let root = temp_dir("history-outside-move");
+        let work = create_book(&root, "工作").unwrap();
+        let dir = book_dir(&root, &work).unwrap();
+        let kept = || page_history(&root, &work, "周报").unwrap().len();
+        // 「周报」有一个历史版本,页面文件在资源管理器里删掉
+        let delete_outside = || {
+            fs::write(note_path(&dir, "周报"), "旧页面").unwrap();
+            save_page(&root, &work, "周报", "旧页面改过", None, HISTORY, "s").unwrap();
+            fs::remove_file(note_path(&dir, "周报")).unwrap();
+            assert_eq!(kept(), 1);
+        };
+        // 新建一页再把标签改名成「周报」
+        delete_outside();
+        let new = create_note(&dir, "新页面").unwrap();
+        assert_eq!(rename_note(&root, &work, &new, "周报").unwrap(), "周报");
+        assert_eq!(kept(), 0);
+        // 删掉(进回收站),这个名字又留下别的页面的历史,再恢复
+        move_to_trash(&root, &work, "周报").unwrap();
+        delete_outside();
+        let id = list_trash(&root).unwrap()[0].id.clone();
+        assert_eq!(
+            restore_trash(&root, &id).unwrap(),
+            (work.clone(), "周报".to_string())
+        );
+        assert_eq!(kept(), 0);
+        // 从别的笔记本移过来
+        fs::remove_file(note_path(&dir, "周报")).unwrap();
+        delete_outside();
+        create_note(&root, "周报").unwrap();
+        assert_eq!(move_note(&root, "", "周报", &work).unwrap(), "周报");
+        assert_eq!(kept(), 0);
         fs::remove_dir_all(&root).unwrap();
     }
 
