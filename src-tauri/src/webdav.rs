@@ -237,7 +237,10 @@ impl WebdavClient {
             .map(|cert| reqwest::tls::Certificate::from_der(cert.as_ref()))
             .collect::<Result<Vec<_>, _>>()
             .map_err(|_| "WebDAV 内置根证书加载失败")?;
-        // reqwest 不自带加密库(见 Cargo.toml):第一次建连接前装上 ring,已经装过时什么也不做
+        // reqwest 不自带加密库(见 Cargo.toml):第一次建连接前装上 ring,已经装过时什么也不做。
+        // rustls 0.23.48 起把 ring 标成过时(它没有后量子密钥交换),连接照样是 TLS 1.2/1.3 加密;
+        // 换成 aws-lc 程序要大约 0.8 MB,先不换
+        #[allow(deprecated)]
         let _ = rustls::crypto::ring::default_provider().install_default();
         let http = Client::builder()
             .connect_timeout(Duration::from_secs(15))
@@ -1310,7 +1313,7 @@ mod tests {
                 .map(|i| (i.wrapping_mul(2_654_435_761).wrapping_add(seed) >> 13) as u8)
                 .collect()
         };
-        let digest = |bytes: &[u8]| format!("{:x}", Sha256::digest(bytes));
+        let digest = |bytes: &[u8]| syncer::hex_digest(&Sha256::digest(bytes));
         fs::create_dir_all(first.join("工作/assets")).unwrap();
         fs::write(first.join(video), content(1)).unwrap();
         fs::write(
