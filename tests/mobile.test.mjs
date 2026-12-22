@@ -172,6 +172,11 @@ async function open({ colorScheme, keyboard, look = { ui: "classic" }, sharedCol
         if (command === "mobile_page_history") {
           return ((window.__mobileTest.history ||= {})[args.book + "\n" + args.name] || []).map(({ content, ...h }) => h);
         }
+        if (command === "mobile_read_history") {
+          const version = ((window.__mobileTest.history ||= {})[args.book + "\n" + args.name] || []).find((h) => h.stamp === args.stamp);
+          if (!version) throw new Error("没有这个版本");
+          return version.content;
+        }
         if (command === "mobile_restore_history") {
           const list = (window.__mobileTest.history ||= {})[args.book + "\n" + args.name] || [];
           const version = list.find((h) => h.stamp === args.stamp);
@@ -2800,12 +2805,14 @@ test("quick note: the tile or shortcut opens a box, the line goes to 收集箱 e
     await shareDone(page, 1);
     assert.match(await note(page, "收集箱"), new RegExp(`^${STAMP} 买牛奶\n$`));
     assert.deepEqual(await page.evaluate(() => window.__share.done), [{ message: "已记到「收集箱」", back: true }]);
-    // 打开着的时候又点了一次,这次取消:什么都不记
+    // 打开着的时候又点了一次,这次取消:什么都不记,不弹提示,照设置回到原来的 App
     await shareAgain(page, { quick: true });
     await page.locator("#dialog").waitFor({ state: "visible" });
     await page.click("#dialog-cancel");
     await page.locator("#dialog").waitFor({ state: "hidden" });
-    assert.equal(await page.evaluate(() => window.__share.done.length), 1);
+    await shareDone(page, 2);
+    assert.deepEqual(await page.evaluate(() => window.__share.done[1]), { message: "", back: true });
+    assert.match(await note(page, "收集箱"), new RegExp(`^${STAMP} 买牛奶\n$`));
     assert.deepEqual(errors, []);
   } finally { await context.close(); }
 });
@@ -3089,7 +3096,7 @@ const longPressOn = async (locator) => {
   await locator.dispatchEvent("pointerdown", { button: 0, isPrimary: true });
   await locator.dispatchEvent("contextmenu");
 };
-test("page history on the phone: the page menu lists saved versions, a tap asks first and restores; the back button closes it", async () => {
+test("page history on the phone: the page menu lists saved versions, a tap shows the whole version, restoring asks first; back steps out", async () => {
   const { context, page, errors } = await open();
   try {
     const at = (h, m) => Math.floor(new Date(new Date().getFullYear(), 11, 21, h, m).getTime() / 1000);
@@ -3106,21 +3113,36 @@ test("page history on the phone: the page menu lists saved versions, a tap asks 
     assert.match(await page.locator("#history-page").textContent(), /^「二」:/);
     const rows = () => page.$$eval("#history-list .bl-item, #history-list .bl-empty", (els) => els.map((e) => e.textContent));
     assert.deepEqual(await rows(), ["12月21日 15:00第二页 改过", "12月21日 09:05最早的样子"]);
-    // 取消:什么都不动
+    // 点一个版本:先看全文;返回键、「返回列表」回到列表,不关掉
     await page.locator("#history-list .bl-line", { hasText: "最早" }).click();
+    await page.locator("#history-look").waitFor({ state: "visible" });
+    assert.equal(await page.locator("#history-when").textContent(), "12月21日 09:05 的版本:");
+    assert.equal(await page.locator("#history-text").textContent(), "最早的样子");
+    assert.equal(await page.locator("#history-list").isHidden(), true);
+    await page.evaluate(() => window.__mobileTest.back());
+    assert.equal(await page.locator("#history-look").isHidden(), true);
+    assert.equal(await page.locator("#history-list").isVisible(), true);
+    await page.locator("#history-list .bl-page", { hasText: "15:00" }).click();
+    assert.equal(await page.locator("#history-text").textContent(), "第二页 改过");
+    await page.click("#history-back");
+    assert.equal(await page.locator("#history-list").isVisible(), true);
+    // 恢复要先确认,取消:什么都不动
+    await page.locator("#history-list .bl-page", { hasText: "09:05" }).click();
+    await page.click("#history-restore");
     await page.click("#dialog-cancel");
     assert.equal(await page.evaluate(() => (window.__mobileTest.restored || []).length), 0);
     // 确定:恢复,打开那一页,显示恢复后的内容
-    await page.locator("#history-list .bl-page", { hasText: "09:05" }).click();
+    await page.click("#history-restore");
     await page.click("#dialog-ok");
     await page.locator("#mobile-history").waitFor({ state: "hidden" });
     assert.deepEqual(await page.evaluate(() => window.__mobileTest.restored), [{ book: "", name: "二", stamp: "20261221-090500-01" }]);
     assert.equal(await page.locator("#page-title").textContent(), "二");
     await page.locator("#editor .ProseMirror", { hasText: "最早的样子" }).waitFor();
-    // 再打开:恢复前的内容排在最前面;返回键关掉
+    // 再打开:回到列表,恢复前的内容排在最前面;返回键关掉
     await page.click("#open-drawer");
     await longPressOn(page.locator('#notes-list button[data-page="二"]'));
     await page.click('#ctx [data-act="history"]');
+    assert.equal(await page.locator("#history-look").isHidden(), true);
     assert.equal((await rows()).length, 3);
     await page.evaluate(() => window.__mobileTest.back());
     assert.equal(await page.locator("#mobile-history").isHidden(), true);
@@ -3131,6 +3153,14 @@ test("page history on the phone: the page menu lists saved versions, a tap asks 
     assert.deepEqual(await rows(), ["这一页还没有留下历史版本,改过保存以后就有了"]);
     await page.keyboard.press("Escape");
     assert.equal(await page.locator("#mobile-history").isHidden(), true);
+    // 外接键盘:「谁链接了这页」开着时按 Esc 只关它这一层,下面开着的抽屉不跟着关
+    await page.evaluate(() => {
+      document.getElementById("mobile-backlinks").hidden = false;
+      document.getElementById("mobile-drawer").hidden = false;
+    });
+    await page.keyboard.press("Escape");
+    assert.equal(await page.locator("#mobile-backlinks").isHidden(), true);
+    assert.equal(await page.locator("#mobile-drawer").isHidden(), false);
     assert.deepEqual(errors, []);
   } finally {
     await context.close();

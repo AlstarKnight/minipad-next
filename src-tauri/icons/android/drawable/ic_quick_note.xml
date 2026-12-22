@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 快速记录(0.5.14)的磁贴和快捷方式图标:一支笔。Android CI 把 icons/android 整个复制进生成的工程的 res -->
+<!-- 快速记录(0.5.14)的磁贴图标:一支白笔(长按应用图标的快捷方式用 ic_quick_note_shortcut)。Android CI 把 icons/android 整个复制进生成的工程的 res -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
     android:height="24dp"

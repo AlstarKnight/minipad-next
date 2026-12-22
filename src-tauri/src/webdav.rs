@@ -960,6 +960,13 @@ mod tests {
             fs::read_to_string(first.join("笔记.md")).unwrap(),
             "设备乙版本二"
         );
+        // 页面历史(0.5.14):网盘上的版本盖掉本机的页面之前,本机的内容留了一份
+        let kept = crate::notes::page_history(&first, "", "笔记").unwrap();
+        assert_eq!(kept.len(), 1);
+        assert_eq!(
+            crate::notes::read_history(&first, "", "笔记", &kept[0].stamp).unwrap(),
+            "设备甲版本二"
+        );
         fs::remove_file(second.join("笔记.md")).unwrap();
         assert!(syncer::sync_once(&c, &second, &journal_b, &opts, || Ok(()))
             .unwrap_err()
@@ -972,6 +979,9 @@ mod tests {
         syncer::sync_once(&c, &first, &journal_a, &approved, || Ok(())).unwrap();
         assert!(!first.join("笔记.md").exists());
         assert!(fs::read_dir(first.join(".trash")).unwrap().next().is_some());
+        // 同步删掉的页面,历史也跟着进了回收站
+        assert!(!first.join(".history/笔记").exists());
+        assert!(first.join(".trash/.history").is_dir());
         for path in [first, second, records] {
             fs::remove_dir_all(path).unwrap();
         }

@@ -714,7 +714,7 @@ document.addEventListener("keydown", (e) => {
     return;
   }
   if (e.key === "Escape" && !backlinksSheet.hidden) showBacklinksSheet(false);
-  if (e.key === "Escape" && !historySheet.hidden) showHistorySheet(false);
+  else if (e.key === "Escape" && !historySheet.hidden) closeHistoryLayer();
   else if (e.key === "Escape" && !outlineSheet.hidden) showOutline(false);
   else if (e.key === "Escape" && !moreSheet.hidden) showMore(false);
   else if (e.key === "Escape" && !settingsSheet.hidden) showSettings(false);
@@ -1199,7 +1199,8 @@ function pageMenu(book, name, at) {
 }
 
 // ---- 历史版本(0.5.14):保存时把原来的内容留一份(同一页十分钟内最多一份,最多 20 份,放在笔记本文件夹的
-// .history 里,不同步)。页面菜单里点开,列出时间和开头一段,点一个恢复;恢复前现在的内容也先留一份 ----
+// .history 里,不同步也不备份)。页面菜单里点开,列出时间和开头一段,点一个先看全文,再点「恢复这个版本」;
+// 恢复前现在的内容也先留一份 ----
 const historySheet = el("mobile-history");
 let historyList = [];
 let historyPage = null;
@@ -1223,7 +1224,7 @@ async function showHistory(book, name) {
   }
   historyPage = { book, name };
   el("history-page").textContent = `「${name}」` + (book === currentBook ? "" : `(${bookLabel(book)})`)
-    + ":保存时自动留下,同一页十分钟内最多一份,最多 20 份。点一个恢复成那时的样子。";
+    + ":保存时自动留下,只在这台手机上,不同步;同一页十分钟内最多一份,最多 20 份。点一个先看看内容,再决定恢复不恢复。";
   const items = historyList.map((h, i) => {
     const item = document.createElement("div");
     item.className = "bl-item";
@@ -1247,8 +1248,34 @@ async function showHistory(book, name) {
     items.push(empty);
   }
   el("history-list").replaceChildren(...items);
+  showHistoryLook(null);
   if (!drawer.hidden) toggleDrawer(false);
   showHistorySheet(true);
+}
+// 看一个版本的全文:列表换成这一版的内容和「返回列表」「恢复这个版本」;entry 是 null 时回到列表
+let historyEntry = null;
+function showHistoryLook(entry, text = "") {
+  historyEntry = entry;
+  el("history-look").hidden = !entry;
+  el("history-list").hidden = !!entry;
+  el("history-page").hidden = !!entry;
+  if (!entry) return;
+  el("history-when").textContent = `${historyTime(entry.saved)} 的版本:`;
+  el("history-text").textContent = text || "(空白页)";
+  el("history-text").scrollTop = 0;
+}
+async function lookHistory(entry) {
+  const page = historyPage;
+  try {
+    showHistoryLook(entry, await invoke("mobile_read_history", { book: page.book, name: page.name, stamp: entry.stamp }));
+  } catch (error) {
+    toast("没能读出这个版本:" + error, 5000);
+  }
+}
+// 返回键、Esc:在看某个版本时先回到列表,再按一次才关掉
+function closeHistoryLayer() {
+  if (historyEntry) showHistoryLook(null);
+  else showHistorySheet(false);
 }
 async function restoreHistory(entry) {
   const page = historyPage;
@@ -1268,8 +1295,10 @@ async function restoreHistory(entry) {
 el("history-list").addEventListener("click", (e) => {
   const b = e.target.closest("button[data-i]");
   const entry = b && historyList[Number(b.dataset.i)];
-  if (entry) void restoreHistory(entry);
+  if (entry) void lookHistory(entry);
 });
+el("history-back").addEventListener("click", () => showHistoryLook(null));
+el("history-restore").addEventListener("click", () => { if (historyEntry) void restoreHistory(historyEntry); });
 el("close-history").addEventListener("click", () => showHistorySheet(false));
 el("history-backdrop").addEventListener("click", () => showHistorySheet(false));
 
@@ -2359,10 +2388,11 @@ function discardShared(files) {
 
 // 快速记录(0.5.14):从下拉通知栏的「快速记录」磁贴、长按应用图标的「快速记录」打开 Minipad 时,
 // 弹出一个框记一条,和分享来的文字一样按「分享到 Minipad」的设置写进页面(默认「收集箱」),记完照设置回到原来的 App。
-// 分享的开关关着也照样记:那几个开关管的是别的 App 的分享列表
+// 分享的开关关着也照样记:那几个开关管的是别的 App 的分享列表。取消(或者什么都没写)时也照设置回到原来的 App
 async function quickNote() {
   const text = await askText("快速记录", "", "记下");
-  if (text) await receiveShare({ text, title: "" }, { quick: true });
+  if (text?.trim()) await receiveShare({ text, title: "" }, { quick: true });
+  else if (look.share_after !== "open") window.MinipadShare?.done("", true);
 }
 
 async function receiveShare(shared, { quick = false } = {}) {
@@ -2489,7 +2519,7 @@ const layerOpen = () => dialogOpen() || openMenus().length > 0 || !historySheet.
 function closeTopLayer() {
   if (dialogOpen()) closeDialog(false);
   else if (openMenus().length) for (const menu of openMenus()) menu.hidden = true;
-  else if (!historySheet.hidden) showHistorySheet(false);
+  else if (!historySheet.hidden) closeHistoryLayer();
   else if (!backlinksSheet.hidden) showBacklinksSheet(false);
   else if (!outlineSheet.hidden) showOutline(false);
   else if (!findPanel.hidden) showFind(false);

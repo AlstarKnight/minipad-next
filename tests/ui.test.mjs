@@ -6182,8 +6182,8 @@ describe("0.4.0: small windows", () => {
     await until(() => mockCtl(p, "miniFocused"), ["甲"]);
     assert.equal(await h.activeTab(), "乙");
     await h.tabMenu("甲小窗");
-    assert.deepEqual(await p.$$eval("#ctx button", (bs) => bs.filter((b) => b.disabled).map((b) => b.dataset.act)), ["rename", "move", "delete"],
-      "rename, move and delete wait until the page is back");
+    assert.deepEqual(await p.$$eval("#ctx button", (bs) => bs.filter((b) => b.disabled).map((b) => b.dataset.act)), ["rename", "move", "history", "delete"],
+      "rename, move, history and delete wait until the page is back");
     await p.click('#ctx [data-act="mini-back"]');
     assert.deepEqual(await mockCtl(p, "miniRecalled"), ["甲"]);
     // 小窗里改过内容,然后放回主窗口

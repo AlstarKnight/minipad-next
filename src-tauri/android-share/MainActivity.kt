@@ -112,7 +112,7 @@ class MainActivity : TauriActivity() {
     val shortcut = ShortcutInfo.Builder(this, "quick-note")
       .setShortLabel("快速记录")
       .setLongLabel("快速记录一条")
-      .setIcon(Icon.createWithResource(this, R.drawable.ic_quick_note))
+      .setIcon(Icon.createWithResource(this, R.drawable.ic_quick_note_shortcut))
       .setIntent(quickNoteIntent(this))
       .build()
     try {
@@ -343,7 +343,8 @@ class MainActivity : TauriActivity() {
     @JavascriptInterface
     fun done(message: String, back: Boolean) {
       runOnUiThread {
-        Toast.makeText(this@MainActivity, message, Toast.LENGTH_SHORT).show()
+        // 没有要说的(比如快速记录点了取消)就只回原来的 App
+        if (message.isNotEmpty()) Toast.makeText(this@MainActivity, message, Toast.LENGTH_SHORT).show()
         if (back) moveTaskToBack(true)
       }
     }

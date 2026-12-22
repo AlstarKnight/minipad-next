@@ -634,6 +634,9 @@ html[data-mobile] .backlinks-list .bl-page { font-weight: 650; }
 html[data-mobile] .backlinks-list .bl-book { color: var(--subtle); font-size: 12px; font-weight: 500; }
 html[data-mobile] .backlinks-list .bl-line { min-height: 36px; color: var(--subtle); font-size: 14px; }
 html[data-mobile] .backlinks-list .bl-empty { padding: 18px 2px; color: var(--subtle); }
+/* 历史版本(0.5.14):点一个版本先看全文,原样显示(换行保留,长行折行),太长时在框里滚动 */
+html[data-mobile] .history-text { max-height: 55vh; margin: 8px 0 0; padding: 10px 12px; overflow-y: auto; border: 1px solid var(--border); border-radius: 14px;
+  background: var(--surface); color: var(--ink); font: inherit; font-size: 14px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
 /* 点了那一行过去以后,链接所在的那一段闪一下(盖在那一段上面,不挡手指) */
 html[data-mobile] .bl-flash { position: absolute; pointer-events: none; border-radius: 6px; background: var(--accent); opacity: 0;
   animation: bl-flash 1.6s ease-out; }

@@ -265,6 +265,9 @@ mod tests {
         fs::write(notes.join(".trash").join("旧.1700000000.md"), "删掉的").unwrap();
         fs::write(notes.join(".git").join("config"), "").unwrap();
         fs::write(notes.join("正在写.tmp~"), "").unwrap();
+        // 页面历史(0.5.14)不备份
+        fs::create_dir_all(notes.join("工作/.history/周报")).unwrap();
+        fs::write(notes.join("工作/.history/周报/20261011-000000-01.md"), "旧").unwrap();
 
         let made = run(&notes, &dest, "2026-10-11", 14).unwrap().unwrap();
         assert_eq!(made.path, dest.join("笔记备份 2026-10-11.zip"));

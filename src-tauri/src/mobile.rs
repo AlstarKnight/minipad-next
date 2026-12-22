@@ -206,6 +206,18 @@ fn mobile_page_history(
     notes::page_history(&root(&app)?, &book, &name)
 }
 
+/// 读一个历史版本的全文(点一个版本时先看看,再决定恢复不恢复)
+#[tauri::command(async)]
+fn mobile_read_history(
+    app: AppHandle,
+    book: String,
+    name: String,
+    stamp: String,
+) -> Result<String, String> {
+    let _order = notes::io_order();
+    notes::read_history(&root(&app)?, &book, &name, &stamp)
+}
+
 /// 把一页恢复成历史里的一个版本(现在的内容先留一份);网页接着重读这一页
 #[tauri::command(async)]
 fn mobile_restore_history(
@@ -740,6 +752,7 @@ pub fn run() {
             mobile_link_bodies,
             mobile_search_text,
             mobile_page_history,
+            mobile_read_history,
             mobile_restore_history,
             mobile_read_colors,
             mobile_write_colors,

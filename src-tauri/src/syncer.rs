@@ -888,6 +888,12 @@ fn unique_conflict_path(root: &Path, path: &str) -> Result<String, String> {
     Err("冲突副本名称已用尽，取消覆盖".into())
 }
 
+/// 同步路径对应的笔记本和页面名("工作/周报.md" → ("工作", "周报"));不是 .md 的返回 None
+fn page_of(path: &str) -> Option<(&str, &str)> {
+    let (book, filename) = path.rsplit_once('/').unwrap_or(("", path));
+    Some((book, filename.strip_suffix(".md")?))
+}
+
 /// 回收站保留文件内容；Markdown 使用现有的页面回收站格式。
 fn local_trash(root: &Path, path: &str) -> Result<(), String> {
     if path.ends_with(".md") {
@@ -1287,6 +1293,11 @@ pub fn sync_once(
                         };
                         if first && mode == FirstSync::Remote && local_hash.is_some() {
                             local_trash(root, &path)?;
+                        } else if local_hash.is_some() {
+                            // 页面历史(0.5.14):网盘上的版本盖掉本机的页面之前,和平常保存一样先把本机的留一份
+                            if let Some((book, name)) = page_of(&path) {
+                                crate::notes::keep_page_history(root, book, name, &current);
+                            }
                         }
                         crate::notes::write_atomic_bytes(&root.join(&path), &bytes)?;
                         record_for(
@@ -1631,6 +1642,8 @@ mod tests {
         fs::write(root.join(".trash/已删除.md"), "deleted").unwrap();
         fs::write(root.join("工作/页面.md"), "note").unwrap();
         fs::write(root.join("工作/assets/photo.png"), b"image").unwrap();
+        fs::create_dir_all(root.join("工作/.history/页面")).unwrap();
+        fs::write(root.join("工作/.history/页面/20261221-000000-01.md"), "old").unwrap();
         let normal = local_files(&root, false).unwrap();
         assert_eq!(normal.len(), 2);
         assert!(!normal.contains_key("工作/assets/photo.png"));
@@ -1815,6 +1828,9 @@ mod tests {
             "设置.json",
             "工作/a.tmp",
             "工作\\文件.md",
+            // 页面历史(0.5.14)只留在这台设备上
+            ".history/页/20261221-000000-01.md",
+            "工作/.history/页/20261221-000000-01.md",
         ] {
             assert!(!should_sync(p, true), "{p}");
         }

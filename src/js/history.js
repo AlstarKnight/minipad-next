@@ -1,5 +1,5 @@
 // ---------- 历史版本(0.5.14):保存时自动留下的旧内容,可以看,也可以恢复 ----------
-// 存在笔记本文件夹的 .history 里(同一页十分钟内最多一份,最多 20 份,不同步),见 notes.rs 的 keep_history。
+// 存在笔记本文件夹的 .history 里(同一页十分钟内最多一份,最多 20 份,不同步也不备份),见 notes.rs 的 keep_history。
 // 从标签的右键菜单打开;点一个版本先在下面看内容,再点「恢复」。恢复前现在的内容也先留一份
 import { api } from "./api.js";
 import { $ } from "./dom.js";
@@ -98,6 +98,9 @@ async function restoreVersion(h) {
       try {
         await api.invoke("restore_history", { book: bookName, name, stamp: h.stamp });
       } finally {
+        // 恢复出来的内容可能和这一页以前读到的一模一样(记下的 stamp 也就对得上),清掉 stamp 让这一页一定重读
+        const n = state.books.find((x) => x.name === bookName)?.notes.find((x) => x.name === name);
+        if (n) n.stamp = "";
         await applyDisk(await readNotes());
       }
     });

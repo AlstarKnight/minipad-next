@@ -293,9 +293,10 @@ function conflictName(name) {
   return [...name].slice(0, 80 - [...suffix].length).join("").trimEnd() + suffix;
 }
 
-// 历史版本(0.5.14):和 notes.rs 的 keep_history 一样,和最近一份一样就不留,十分钟内最多一份(force 时不管),最多 20 份
+// 历史版本(0.5.14):和 notes.rs 的 keep_history 一样,空白和最近一份一样的不留,十分钟内最多一份(force 时不管),最多 20 份
 const HISTORY_GAP = 10 * 60;
 function keepHistory(db, book, name, old, force = false) {
+  if (!old.trim()) return;
   const list = (db.history[book + "\n" + name] ||= []);
   const now = Math.floor(Date.now() / 1000);
   if (list[0] && (list[0].content === old || (!force && now - list[0].saved < HISTORY_GAP))) return;
@@ -618,7 +619,9 @@ export function mockApi() {
       const b = bookOf(book);
       if (!has(b.files, name)) throw `找不到页面「${name}」`;
       backup();
-      keepHistory(db, book, name, b.files[name], true);
+      // 现在的内容已经在历史里(刚从历史恢复过来)就不再多留
+      const list = db.history[book + "\n" + name];
+      if (!list.some((h) => h.content === b.files[name])) keepHistory(db, book, name, b.files[name], true);
       b.files[name] = v.content;
     },
     set_current_book: ({ book }) => void (db.book = book),
