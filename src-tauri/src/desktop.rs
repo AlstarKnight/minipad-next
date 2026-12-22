@@ -2387,6 +2387,8 @@ fn latest_release() -> Result<Option<String>, String> {
         .collect::<Result<Vec<_>, _>>()
         .map_err(|e| e.to_string())?;
     // reqwest 不自带加密库(见 Cargo.toml):第一次建连接前装上 ring,已经装过时什么也不做
+    // (rustls 0.23.48 起标成过时,原因见 webdav.rs 里同样的一行)
+    #[allow(deprecated)]
     let _ = rustls::crypto::ring::default_provider().install_default();
     let http = reqwest::blocking::Client::builder()
         .connect_timeout(Duration::from_secs(10))
