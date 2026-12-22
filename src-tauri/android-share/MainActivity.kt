@@ -5,20 +5,29 @@
 // 把大图压小,复制完才算收到。网页用 MinipadShare.take() 拿走,让 Rust 把文件移进笔记本的 assets,写进设好的页面,
 // 写完调 done() 提示一下,要回原来的 App 就退到后台。应用没开着时网页加载好了自己来拿;开着时这里叫它来拿。
 // 页面里点附件链接时网页调 openFile(),这里用 FileProvider 交给手机里装的应用打开(只给笔记本 assets 里的文件)
+// 快速记录(0.5.14):下拉通知栏的磁贴(QuickNoteTile,清单里的 service 在 share-target.xml)和长按应用图标的快捷方式
+// 都用 ACTION_QUICK_NOTE 打开这里,交给网页一条 {"quick":true},网页弹出一个框记一条
 package io.github.alstarknight.minipadnext
 
+import android.annotation.SuppressLint
+import android.app.PendingIntent
 import android.content.ActivityNotFoundException
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.pm.ShortcutInfo
+import android.content.pm.ShortcutManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
+import android.graphics.drawable.Icon
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.OpenableColumns
+import android.service.quicksettings.Tile
+import android.service.quicksettings.TileService
 import android.webkit.JavascriptInterface
 import android.webkit.MimeTypeMap
 import android.webkit.WebView
@@ -40,6 +49,32 @@ private val COMPRESSIBLE = setOf("image/jpeg", "image/png", "image/webp", "image
 // 分享入口(share-target.xml 里的 activity-alias),按 文字 1、图片 2、文件 4 加起来选一个,同时只开一个,
 // 不然同一种内容的分享列表里会出现几个 Minipad
 private val ALIASES = arrayOf(null, "ShareTarget", "ShareImages", "ShareTextImages", "ShareFiles", "ShareTextFiles", "ShareImagesFiles", "ShareAll")
+// 快速记录(0.5.14)打开 Minipad 用的动作
+private const val ACTION_QUICK_NOTE = "io.github.alstarknight.minipadnext.QUICK_NOTE"
+
+private fun quickNoteIntent(context: Context) =
+  Intent(context, MainActivity::class.java).setAction(ACTION_QUICK_NOTE).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+
+// 下拉通知栏里的「快速记录」磁贴:点一下收起通知栏,打开 Minipad 记一条
+class QuickNoteTile : TileService() {
+  override fun onStartListening() {
+    qsTile?.apply {
+      state = Tile.STATE_INACTIVE
+      updateTile()
+    }
+  }
+
+  @SuppressLint("StartActivityAndCollapseDeprecated")
+  override fun onClick() {
+    val intent = quickNoteIntent(this)
+    if (Build.VERSION.SDK_INT >= 34) {
+      startActivityAndCollapse(PendingIntent.getActivity(this, 0, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
+    } else {
+      @Suppress("DEPRECATION")
+      startActivityAndCollapse(intent)
+    }
+  }
+}
 
 class MainActivity : TauriActivity() {
   private var webView: WebView? = null
@@ -67,6 +102,24 @@ class MainActivity : TauriActivity() {
     super.onCreate(savedInstanceState)
     // 系统回收后重建的,带的还是上次那次分享,不再记一遍
     if (savedInstanceState == null) receive(intent)
+    addQuickNoteShortcut()
+  }
+
+  // 长按应用图标时的「快速记录」(Android 7.1 起有)。每次打开都设一遍,已经有了也一样
+  private fun addQuickNoteShortcut() {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N_MR1) return
+    val manager = getSystemService(ShortcutManager::class.java) ?: return
+    val shortcut = ShortcutInfo.Builder(this, "quick-note")
+      .setShortLabel("快速记录")
+      .setLongLabel("快速记录一条")
+      .setIcon(Icon.createWithResource(this, R.drawable.ic_quick_note_shortcut))
+      .setIntent(quickNoteIntent(this))
+      .build()
+    try {
+      manager.setDynamicShortcuts(listOf(shortcut))
+    } catch (e: Exception) {
+      // 系统限制了快捷方式(比如设得太频繁):下次打开再设
+    }
   }
 
   override fun onNewIntent(intent: Intent) {
@@ -87,9 +140,13 @@ class MainActivity : TauriActivity() {
 
   private fun receive(intent: Intent?) {
     if (intent == null) return
-    if (intent.action != Intent.ACTION_SEND && intent.action != Intent.ACTION_SEND_MULTIPLE) return
-    // 从最近任务里再打开时,系统又送来当初那次分享
+    // 从最近任务里再打开时,系统又送来当初那次分享(或快速记录)
     if ((intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return
+    if (intent.action == ACTION_QUICK_NOTE) {
+      keep(JSONObject().put("quick", true))
+      return
+    }
+    if (intent.action != Intent.ACTION_SEND && intent.action != Intent.ACTION_SEND_MULTIPLE) return
     val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
       ?: intent.getCharSequenceArrayListExtra(Intent.EXTRA_TEXT)?.joinToString("\n")
       ?: ""
@@ -286,7 +343,8 @@ class MainActivity : TauriActivity() {
     @JavascriptInterface
     fun done(message: String, back: Boolean) {
       runOnUiThread {
-        Toast.makeText(this@MainActivity, message, Toast.LENGTH_SHORT).show()
+        // 没有要说的(比如快速记录点了取消)就只回原来的 App
+        if (message.isNotEmpty()) Toast.makeText(this@MainActivity, message, Toast.LENGTH_SHORT).show()
         if (back) moveTaskToBack(true)
       }
     }

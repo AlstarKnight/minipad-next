@@ -876,6 +876,7 @@ mod tests {
             confirm_deletes: false,
             delete_limit: 20,
             delete_divisor: 3,
+            page_history: false,
         };
         let error = syncer::sync_once(&client, &root, &records.join("j.json"), &opts, || Ok(()))
             .unwrap_err();
@@ -925,6 +926,7 @@ mod tests {
             confirm_deletes: false,
             delete_limit: 20,
             delete_divisor: 3,
+            page_history: true,
         };
         let journal_a = records.join("device-a.json");
         let journal_b = records.join("device-b.json");
@@ -960,11 +962,29 @@ mod tests {
             fs::read_to_string(first.join("笔记.md")).unwrap(),
             "设备乙版本二"
         );
+        // 页面历史(0.5.14):网盘上的版本盖掉本机的页面之前,本机的内容留了一份
+        let kept = crate::notes::page_history(&first, "", "笔记").unwrap();
+        assert_eq!(kept.len(), 1);
+        assert_eq!(
+            crate::notes::read_history(&first, "", "笔记", &kept[0].stamp).unwrap(),
+            "设备甲版本二"
+        );
+        // 设置里没打开(默认)的那台:照样换成网盘上的版本,什么都不留
+        let mut off = opts.clone();
+        off.page_history = false;
+        fs::write(first.join("笔记.md"), "设备甲版本三").unwrap();
+        syncer::sync_once(&c, &first, &journal_a, &opts, || Ok(())).unwrap();
+        syncer::sync_once(&c, &second, &journal_b, &off, || Ok(())).unwrap();
+        assert_eq!(
+            fs::read_to_string(second.join("笔记.md")).unwrap(),
+            "设备甲版本三"
+        );
+        assert!(!second.join(".history").exists());
         fs::remove_file(second.join("笔记.md")).unwrap();
         assert!(syncer::sync_once(&c, &second, &journal_b, &opts, || Ok(()))
             .unwrap_err()
             .starts_with("WEB_DAV_CONFIRM_DELETE:"));
-        assert_eq!(c.get("笔记.md").unwrap().0, "设备乙版本二".as_bytes());
+        assert_eq!(c.get("笔记.md").unwrap().0, "设备甲版本三".as_bytes());
         let mut approved = opts.clone();
         approved.confirm_deletes = true;
         let delete = syncer::sync_once(&c, &second, &journal_b, &approved, || Ok(())).unwrap();
@@ -972,6 +992,9 @@ mod tests {
         syncer::sync_once(&c, &first, &journal_a, &approved, || Ok(())).unwrap();
         assert!(!first.join("笔记.md").exists());
         assert!(fs::read_dir(first.join(".trash")).unwrap().next().is_some());
+        // 同步删掉的页面,历史也跟着进了回收站
+        assert!(!first.join(".history/笔记").exists());
+        assert!(first.join(".trash/.history").is_dir());
         for path in [first, second, records] {
             fs::remove_dir_all(path).unwrap();
         }
@@ -996,6 +1019,7 @@ mod tests {
             confirm_deletes: false,
             delete_limit: 20,
             delete_divisor: 3,
+            page_history: false,
         };
         let (journal_a, journal_b) = (records.join("a.json"), records.join("b.json"));
         let library = |colors: &[&str]| SharedColors {
@@ -1057,6 +1081,7 @@ mod tests {
             confirm_deletes: true,
             delete_limit: 20,
             delete_divisor: 3,
+            page_history: false,
         };
 
         // PUT runs while the save lock is held; release only after the server has the old version.
@@ -1141,6 +1166,7 @@ mod tests {
             confirm_deletes: true,
             delete_limit: 20,
             delete_divisor: 3,
+            page_history: false,
         };
         let first = syncer::sync_once(&client, &local, &journal, &opts, || {
             fs::write(local.join("a.md"), "edited after scan").map_err(|e| e.to_string())
@@ -1193,6 +1219,7 @@ mod tests {
             confirm_deletes: true,
             delete_limit: 20,
             delete_divisor: 3,
+            page_history: false,
         };
         let first = syncer::sync_once(&client, &local, &journal, &opts, || {
             fs::write(local.join("a.md"), "created during sync").map_err(|e| e.to_string())
@@ -1239,6 +1266,7 @@ mod tests {
             confirm_deletes: false,
             delete_limit: 20,
             delete_divisor: 3,
+            page_history: false,
         };
         let journal_a = records.join("first.json");
         let journal_b = records.join("second.json");
@@ -1297,6 +1325,7 @@ mod tests {
             confirm_deletes: false,
             delete_limit: 20,
             delete_divisor: 3,
+            page_history: false,
         };
         let journal_a = records.join("first.json");
         let journal_b = records.join("second.json");
@@ -1391,6 +1420,7 @@ mod tests {
             confirm_deletes: true,
             delete_limit: 20,
             delete_divisor: 3,
+            page_history: false,
         };
         syncer::sync_once(&remote, &local, &journal, &settings, || Ok(())).unwrap();
         assert_eq!(

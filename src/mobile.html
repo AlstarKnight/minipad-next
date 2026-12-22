@@ -300,6 +300,8 @@
     <label class="switch-row"><span>编辑时点正文下面的空白处:补上空行,光标放在点的那一行(没打字就离开,补的空行会去掉)</span><input id="look-click-below" type="checkbox"></label>
     <label class="switch-row"><span>打「/」弹出快速插入菜单:标题、列表、表格、代码块、折叠块……接着打字可以筛,比如 /dmk 是代码块(中文输入法下在空行开头打「、」也行)</span><input id="look-slash-menu" type="checkbox"></label>
     <label class="switch-row"><span>键盘调试信息:右上角显示屏幕和键盘的尺寸,截图发给开发者</span><input id="look-debug" type="checkbox"></label>
+    <h3>历史版本</h3>
+    <label class="switch-row"><span>保存时留下页面原来的内容:长按抽屉里的页面 → 历史版本,看改了什么,也能恢复(同一页十分钟内最多一份,最多 20 份,只在这台手机上,不同步。关掉以后不再多留,已经留下的还在)</span><input id="look-page-history" type="checkbox"></label>
     <h3>链接</h3>
     <div id="look-link-open" class="seg" role="group" aria-label="打开网页链接用">
       <button type="button" data-link-open="system">系统浏览器</button>
@@ -383,6 +385,24 @@
     <div class="sheet-top"><h2 id="backlinks-title">谁链接了这页</h2><button id="close-backlinks" type="button" class="icon-button" aria-label="关闭">✕</button></div>
     <p id="backlinks-page" class="sheet-note"></p>
     <div id="backlinks-list" class="backlinks-list"></div>
+  </section>
+  <!-- 历史版本(0.5.14):页面菜单里点开,列出这一页留下的版本(新的在前),点一个先看它和现在的内容差在哪(也能看全文),再点「恢复这个版本」。外观设置里打开才有 -->
+  <div id="history-backdrop" class="drawer-backdrop" hidden></div>
+  <section id="mobile-history" class="sheet" role="dialog" aria-modal="true" aria-labelledby="history-title" hidden>
+    <div class="sheet-grip" aria-hidden="true"></div>
+    <div class="sheet-top"><h2 id="history-title">历史版本</h2><button id="close-history" type="button" class="icon-button" aria-label="关闭">✕</button></div>
+    <p id="history-page" class="sheet-note"></p>
+    <div id="history-list" class="backlinks-list"></div>
+    <div id="history-look" hidden>
+      <p id="history-when" class="sheet-note"></p>
+      <div id="history-modes" class="seg" role="group" aria-label="怎么看这个版本">
+        <button type="button" data-mode="diff">和现在比</button>
+        <button type="button" data-mode="text">全文</button>
+      </div>
+      <p id="history-sum" class="pd-sum"></p>
+      <div id="history-view"></div>
+      <div class="sync-actions"><button id="history-back" type="button">返回列表</button><button id="history-restore" type="button">恢复这个版本</button></div>
+    </div>
   </section>
   <!-- 笔记本管理(和电脑版一样):图标、颜色、改名、删除、新建。图标和颜色存在笔记本的 .minipad.json,会同步 -->
   <div id="books-backdrop" class="drawer-backdrop" hidden></div>

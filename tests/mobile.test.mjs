@@ -168,6 +168,25 @@ async function open({ colorScheme, keyboard, look = { ui: "classic" }, sharedCol
           }
           return hits.slice(0, 100);
         }
+        // 历史版本(0.5.14):测试里直接放进 history["笔记本\n页面"],新的在前;恢复时先把现在的内容留一份
+        if (command === "mobile_page_history") {
+          return ((window.__mobileTest.history ||= {})[args.book + "\n" + args.name] || []).map(({ content, ...h }) => h);
+        }
+        if (command === "mobile_read_history") {
+          const version = ((window.__mobileTest.history ||= {})[args.book + "\n" + args.name] || []).find((h) => h.stamp === args.stamp);
+          if (!version) throw new Error("没有这个版本");
+          return version.content;
+        }
+        if (command === "mobile_restore_history") {
+          const list = (window.__mobileTest.history ||= {})[args.book + "\n" + args.name] || [];
+          const version = list.find((h) => h.stamp === args.stamp);
+          if (!version) throw new Error("没有这个版本");
+          const note = disk.find((b) => b.name === args.book).notes.find((n) => n.name === args.name);
+          list.unshift({ stamp: "20261221-180000-01", saved: 1797000000, size: note.content.length, preview: note.content, content: note.content });
+          note.content = version.content;
+          (window.__mobileTest.restored ||= []).push(args);
+          return null;
+        }
         if (command === "mobile_read_colors") return window.__mobileTest.colors;
         if (command === "mobile_write_colors") {
           const changed = JSON.stringify(window.__mobileTest.colors) !== JSON.stringify(args.colors);
@@ -2777,6 +2796,27 @@ test("share: a link shared while closed and text shared while open both go to �
   } finally { await context.close(); }
 });
 
+test("quick note: the tile or shortcut opens a box, the line goes to 收集箱 even with sharing off, then back to the other app", async () => {
+  // 外观设置里分享的三个开关都关着:快速记录照样能记
+  const look = { ui: "classic", share_enabled: false, share_images: false, share_files: false };
+  const { context, page, errors } = await open({ look, share: { quick: true } });
+  try {
+    await answerDialog(page, "买牛奶");
+    await shareDone(page, 1);
+    assert.match(await note(page, "收集箱"), new RegExp(`^${STAMP} 买牛奶\n$`));
+    assert.deepEqual(await page.evaluate(() => window.__share.done), [{ message: "已记到「收集箱」", back: true }]);
+    // 打开着的时候又点了一次,这次取消:什么都不记,不弹提示,照设置回到原来的 App
+    await shareAgain(page, { quick: true });
+    await page.locator("#dialog").waitFor({ state: "visible" });
+    await page.click("#dialog-cancel");
+    await page.locator("#dialog").waitFor({ state: "hidden" });
+    await shareDone(page, 2);
+    assert.deepEqual(await page.evaluate(() => window.__share.done[1]), { message: "", back: true });
+    assert.match(await note(page, "收集箱"), new RegExp(`^${STAMP} 买牛奶\n$`));
+    assert.deepEqual(errors, []);
+  } finally { await context.close(); }
+});
+
 test("share: into the open page with unsaved typing, at the start under the heading as a to-do, then shown in Minipad", async () => {
   const look = { ui: "classic", share_page: "一", share_where: "start", share_format: "task", share_after: "open" };
   const { context, page, errors } = await open({ look, share: null });
@@ -3056,6 +3096,158 @@ const longPressOn = async (locator) => {
   await locator.dispatchEvent("pointerdown", { button: 0, isPrimary: true });
   await locator.dispatchEvent("contextmenu");
 };
+test("page history on the phone is off by default; the switch in the look settings brings back the menu entry and is sent with every save and sync", async () => {
+  const { context, page, errors } = await open();
+  try {
+    const type = async (text) => {
+      await page.locator("#editor .ProseMirror").click();
+      await page.keyboard.press("Control+End");
+      const before = await page.evaluate(() => window.__mobileTest.writes.length);
+      await page.keyboard.type(text);
+      await page.waitForFunction((n) => window.__mobileTest.writes.length > n, before);
+      return page.evaluate(() => window.__mobileTest.writes.at(-1).pageHistory);
+    };
+    assert.equal(await type("甲"), false);
+    await page.click("#open-drawer");
+    await page.click("#open-settings");
+    assert.equal(await page.locator("#look-page-history").isChecked(), false);
+    await page.locator("#look-page-history").check();
+    await page.click("#close-settings");
+    assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem("minipad-mobile-look")).page_history), true);
+    if (await page.locator("#mobile-drawer").isHidden()) await page.click("#open-drawer");
+    await longPressOn(page.locator('#notes-list button[data-page="二"]'));
+    assert.deepEqual(await page.locator("#ctx button").allTextContents(), ["打开", "历史版本", "调整顺序", "删除页面"]);
+    await page.keyboard.press("Escape");
+    if (await page.locator("#mobile-drawer").isVisible()) await page.evaluate(() => window.__mobileTest.back());
+    assert.equal(await type("乙"), true);
+    // 同步时也带着:下载的版本盖掉这一页之前要不要先留一份
+    await page.click("#open-drawer");
+    await page.click("#open-sync-settings");
+    await page.locator("#ms-enable").check();
+    await page.fill("#ms-server", "https://dav.example.com/");
+    await page.fill("#ms-user", "tester");
+    await page.click("#ms-save-config");
+    await page.waitForFunction(() => JSON.parse(localStorage.getItem("minipad-mobile-webdav") || "{}").enabled);
+    await page.click("#ms-run");
+    await page.waitForFunction(() => window.__mobileTest.lastSync?.pageHistory === true);
+    assert.deepEqual(errors, []);
+  } finally {
+    await context.close();
+  }
+});
+
+test("page history on the phone looks like the editor, not like Markdown source, with the changes marked on it", async () => {
+  const { context, page, errors } = await open({ look: { page_history: true } });
+  try {
+    await page.evaluate(() => {
+      window.__mobileTest.history = { "\n二": [{ stamp: "20261221-090500-01", saved: 1796990000, preview: "## 旧标题 **重点**", content: "## 旧标题\n\n第二页的**重点**\n\n- [x] 做完的\n\n```js\nconst a = 1;\n```\n\n![图](assets/a.png)\n\n[官网](https://example.com)\n" }] };
+    });
+    await page.click("#open-drawer");
+    await longPressOn(page.locator('#notes-list button[data-page="二"]'));
+    await page.click('#ctx [data-act="history"]');
+    await page.waitForFunction(() => document.querySelector("#history-list .bl-line")?.textContent === "旧标题 第二页的重点 做完的 const a = 1; 官网");
+    await page.click("#history-list .bl-line");
+    const view = page.locator("#history-view .ProseMirror");
+    assert.deepEqual(await view.locator(".pd-block-del").evaluateAll((els) => els.map((e) => e.tagName)), ["H2", "UL", "DIV", "P", "P"]);
+    assert.equal(await view.locator("p").first().innerHTML(), '第二页<del class="pd-del">的</del><strong><del class="pd-del">重点</del></strong>');
+    await page.click('#history-modes [data-mode="text"]');
+    assert.equal(await view.locator("h2").textContent(), "旧标题");
+    assert.equal(await view.locator("strong").textContent(), "重点");
+    assert.equal(await view.locator('li[data-item-type="task"][data-checked="true"]').count(), 1);
+    assert.equal(await view.locator(".codeblock .hljs-keyword").textContent(), "const");
+    assert.match(await view.locator('img[alt="图"]').getAttribute("src"), /note\.localhost\/img\?book=&path=assets%2Fa\.png$/);
+    assert.equal(await view.getAttribute("contenteditable"), "false");
+    // 点链接不能把整个应用换成那个网页
+    const url = page.url();
+    await view.locator("a[href]").click();
+    assert.equal(page.url(), url);
+    // 不比屏幕宽
+    assert.equal(await page.evaluate(() => { const v = document.querySelector("#history-view"); return v.scrollWidth <= v.clientWidth; }), true);
+    await page.click("#close-history");
+    assert.equal(await page.locator("#history-view .ProseMirror").count(), 0);
+    assert.deepEqual(errors, []);
+  } finally {
+    await context.close();
+  }
+});
+
+test("page history on the phone: the page menu lists saved versions, a tap shows what changed since (or the whole text), restoring asks first; back steps out", async () => {
+  const { context, page, errors } = await open({ look: { ui: "classic", page_history: true } });
+  try {
+    const at = (h, m) => Math.floor(new Date(new Date().getFullYear(), 11, 21, h, m).getTime() / 1000);
+    await page.evaluate(([a, b]) => {
+      window.__mobileTest.history = { "\n二": [
+        { stamp: "20261221-150000-02", saved: a, size: 9, preview: "第二页 改过", content: "第二页 改过" },
+        { stamp: "20261221-090500-01", saved: b, size: 6, preview: "最早的样子", content: "最早的样子" },
+      ] };
+    }, [at(15, 0), at(9, 5)]);
+    await page.click("#open-drawer");
+    await longPressOn(page.locator('#notes-list button[data-page="二"]'));
+    await page.click('#ctx [data-act="history"]');
+    await page.locator("#mobile-history").waitFor({ state: "visible" });
+    assert.match(await page.locator("#history-page").textContent(), /^「二」:/);
+    const rows = () => page.$$eval("#history-list .bl-item, #history-list .bl-empty", (els) => els.map((e) => e.textContent));
+    await page.waitForFunction(() => document.querySelectorAll("#history-list .pd-sum > *").length === 3);
+    assert.deepEqual(await rows(), ["12月21日 15:00后来删了 2 字第二页 改过", "12月21日 09:05后来加了 3 字后来删了 5 字最早的样子"]);
+    // 点一个版本:先看它和现在的内容差在哪,也能看全文;返回键、「返回列表」回到列表,不关掉
+    await page.locator("#history-list .bl-line", { hasText: "最早" }).click();
+    await page.locator("#history-look").waitFor({ state: "visible" });
+    assert.equal(await page.locator("#history-when").textContent(), "12月21日 09:05 的版本:");
+    assert.equal(await page.locator("#history-sum").textContent(), "后来加了 3 字后来删了 5 字");
+    const shown = () => page.locator("#history-view .ProseMirror").innerHTML();
+    assert.equal(await shown(), '<p class="pd-block pd-block-del">最早的样子</p><p class="pd-block pd-block-add">第二页</p>');
+    await page.click('#history-modes [data-mode="text"]');
+    assert.equal(await shown(), "<p>最早的样子</p>");
+    assert.equal(await page.locator("#history-sum").isHidden(), true);
+    assert.equal(await page.locator("#history-list").isHidden(), true);
+    await page.evaluate(() => window.__mobileTest.back());
+    assert.equal(await page.locator("#history-look").isHidden(), true);
+    assert.equal(await page.locator("#history-list").isVisible(), true);
+    await page.locator("#history-list .bl-page", { hasText: "15:00" }).click();
+    await page.locator("#history-view .ProseMirror", { hasText: "第二页 改过" }).waitFor();
+    await page.click("#history-back");
+    assert.equal(await page.locator("#history-list").isVisible(), true);
+    // 恢复要先确认,取消:什么都不动
+    await page.locator("#history-list .bl-page", { hasText: "09:05" }).click();
+    await page.click("#history-restore");
+    await page.click("#dialog-cancel");
+    assert.equal(await page.evaluate(() => (window.__mobileTest.restored || []).length), 0);
+    // 确定:恢复,打开那一页,显示恢复后的内容
+    await page.click("#history-restore");
+    await page.click("#dialog-ok");
+    await page.locator("#mobile-history").waitFor({ state: "hidden" });
+    assert.deepEqual(await page.evaluate(() => window.__mobileTest.restored), [{ book: "", name: "二", stamp: "20261221-090500-01" }]);
+    assert.equal(await page.locator("#page-title").textContent(), "二");
+    await page.locator("#editor .ProseMirror", { hasText: "最早的样子" }).waitFor();
+    // 再打开:回到列表,恢复前的内容排在最前面;返回键关掉
+    await page.click("#open-drawer");
+    await longPressOn(page.locator('#notes-list button[data-page="二"]'));
+    await page.click('#ctx [data-act="history"]');
+    assert.equal(await page.locator("#history-look").isHidden(), true);
+    assert.equal((await rows()).length, 3);
+    await page.evaluate(() => window.__mobileTest.back());
+    assert.equal(await page.locator("#mobile-history").isHidden(), true);
+    // 没有历史的页面
+    await page.click("#open-drawer");
+    await longPressOn(page.locator('#notes-list button[data-page="一"]'));
+    await page.click('#ctx [data-act="history"]');
+    assert.deepEqual(await rows(), ["这一页还没有留下历史版本,改过保存以后就有了"]);
+    await page.keyboard.press("Escape");
+    assert.equal(await page.locator("#mobile-history").isHidden(), true);
+    // 外接键盘:「谁链接了这页」开着时按 Esc 只关它这一层,下面开着的抽屉不跟着关
+    await page.evaluate(() => {
+      document.getElementById("mobile-backlinks").hidden = false;
+      document.getElementById("mobile-drawer").hidden = false;
+    });
+    await page.keyboard.press("Escape");
+    assert.equal(await page.locator("#mobile-backlinks").isHidden(), true);
+    assert.equal(await page.locator("#mobile-drawer").isHidden(), false);
+    assert.deepEqual(errors, []);
+  } finally {
+    await context.close();
+  }
+});
+
 const sheetItems = (page) => page.$$eval("#backlinks-list .bl-item, #backlinks-list .bl-empty", (els) => els.map((e) => e.classList.contains("bl-empty")
   ? e.textContent
   : [...e.querySelectorAll("button")].map((b) => (b.classList.contains("bl-page") ? "# " : "") + b.textContent).join(" | ")));

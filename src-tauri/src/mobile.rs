@@ -195,6 +195,44 @@ fn mobile_search_text(
     })
 }
 
+/// 页面历史(0.5.14):一页留下的版本,新的在前
+#[tauri::command(async)]
+fn mobile_page_history(
+    app: AppHandle,
+    book: String,
+    name: String,
+) -> Result<Vec<notes::HistoryEntry>, String> {
+    let _order = notes::io_order();
+    notes::page_history(&root(&app)?, &book, &name)
+}
+
+/// 读一个历史版本的全文(点一个版本时先看看,再决定恢复不恢复)
+#[tauri::command(async)]
+fn mobile_read_history(
+    app: AppHandle,
+    book: String,
+    name: String,
+    stamp: String,
+) -> Result<String, String> {
+    let _order = notes::io_order();
+    notes::read_history(&root(&app)?, &book, &name, &stamp)
+}
+
+/// 把一页恢复成历史里的一个版本(现在的内容先留一份);网页接着重读这一页
+#[tauri::command(async)]
+fn mobile_restore_history(
+    app: AppHandle,
+    book: String,
+    name: String,
+    stamp: String,
+) -> Result<(), String> {
+    let _order = notes::io_order();
+    let _write = crate::syncer::WRITE_LOCK
+        .lock()
+        .map_err(|e| e.to_string())?;
+    notes::restore_history(&root(&app)?, &book, &name, &stamp)
+}
+
 #[derive(Serialize)]
 struct SaveResult {
     conflict_name: Option<String>,
@@ -207,6 +245,7 @@ fn mobile_save_note(
     name: String,
     content: String,
     expected: String,
+    page_history: bool,
 ) -> Result<SaveResult, String> {
     let _order = notes::io_order();
     let stamp = chrono::Local::now().format("%Y-%m-%d %H.%M").to_string();
@@ -219,7 +258,10 @@ fn mobile_save_note(
         &name,
         &content,
         Some(&expected),
-        true,
+        notes::Keep {
+            both: true,
+            history: page_history,
+        },
         &stamp,
     )?;
     Ok(SaveResult {
@@ -563,6 +605,7 @@ async fn mobile_webdav_sync_now(
     app: AppHandle,
     config: MobileWebdavConfig,
     confirm_deletes: bool,
+    page_history: bool,
 ) -> Result<crate::syncer::SyncReport, String> {
     if !config.enabled {
         return Err("请先开启 WebDAV 同步".into());
@@ -590,6 +633,7 @@ async fn mobile_webdav_sync_now(
         confirm_deletes,
         delete_limit: config.delete_limit.clamp(1, 1000),
         delete_divisor: config.delete_divisor.clamp(1, 10),
+        page_history,
     };
     let result = tauri::async_runtime::spawn_blocking(move || {
         let _run = crate::syncer::RUN_LOCK.lock().map_err(|e| e.to_string())?;
@@ -713,6 +757,9 @@ pub fn run() {
             mobile_link_pages,
             mobile_link_bodies,
             mobile_search_text,
+            mobile_page_history,
+            mobile_read_history,
+            mobile_restore_history,
             mobile_read_colors,
             mobile_write_colors,
             mobile_save_note,

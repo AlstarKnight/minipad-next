@@ -107,30 +107,30 @@ html[data-mobile] #main { position: relative; min-height: 100%; width: 100%; }
 html[data-mobile] #main .block-handle, html[data-mobile] #main .block-level { display: none; }
 html[data-mobile] #editor { width: 100%; height: auto; min-height: 100%; overflow: visible;
   padding: 0; margin: 0; border: 0; color: var(--ink); background: transparent; }
-html[data-mobile] #editor .ProseMirror {
+html[data-mobile] :is(#editor, .page-view) .ProseMirror {
   width: 100%; min-height: 60vh; max-width: none; padding: 12px 0 70px;
   outline: none; border: 0; margin: 0; font: 16px/1.75 system-ui, sans-serif;
   color: var(--ink); background: transparent; word-break: break-word;
   -webkit-user-select: text; user-select: text; caret-color: var(--accent);
 }
-html[data-mobile] #editor .ProseMirror > p { margin: 0 0 .9em; }
-html[data-mobile] #editor .ProseMirror h1 { font-size: 1.72em; line-height: 1.34; letter-spacing: -.45px; margin: .65em 0 .4em; }
-html[data-mobile] #editor .ProseMirror h2 { font-size: 1.38em; line-height: 1.4; margin: .85em 0 .4em; }
-html[data-mobile] #editor .ProseMirror h3 { font-size: 1.17em; line-height: 1.45; }
-html[data-mobile] #editor .ProseMirror blockquote {
+html[data-mobile] :is(#editor, .page-view) .ProseMirror > p { margin: 0 0 .9em; }
+html[data-mobile] :is(#editor, .page-view) .ProseMirror h1 { font-size: 1.72em; line-height: 1.34; letter-spacing: -.45px; margin: .65em 0 .4em; }
+html[data-mobile] :is(#editor, .page-view) .ProseMirror h2 { font-size: 1.38em; line-height: 1.4; margin: .85em 0 .4em; }
+html[data-mobile] :is(#editor, .page-view) .ProseMirror h3 { font-size: 1.17em; line-height: 1.45; }
+html[data-mobile] :is(#editor, .page-view) .ProseMirror blockquote {
   margin: 12px 0; padding: 10px 14px; background: var(--canvas);
   border-left: 3px solid var(--accent); border-radius: 0 10px 10px 0;
 }
 /* 折叠块不是引用的样子:和电脑一样只有「▾ 标题」,内容缩进(0.5.10) */
-html[data-mobile] #editor .ProseMirror blockquote.fold-block { padding: 0 0 0 28px; background: none; border: 0; border-radius: 0; }
-html[data-mobile] #editor .ProseMirror table { display: block; max-width: 100%; overflow-x: auto; }
-html[data-mobile] #editor .ProseMirror pre { overflow-x: auto; max-width: 100%; }
-html[data-mobile] #editor .ProseMirror img { display: inline-block; max-width: 100%; height: auto; border-radius: 10px; }
-html[data-mobile] #editor .codeblock { max-width: 100%; border-radius: 12px; margin: 14px 0; overflow: hidden; }
-html[data-mobile] #editor .cb-head { max-width: 100%; }
-html[data-mobile] #editor .cb-title, html[data-mobile] #editor .cb-lang { min-width: 45px; min-height: 34px; font-size: 12px; }
-html[data-mobile] #editor .cb-head button { min-width: 34px; min-height: 34px; }
-html[data-mobile] #editor .fold-heading button { min-height: 38px; }
+html[data-mobile] :is(#editor, .page-view) .ProseMirror blockquote.fold-block { padding: 0 0 0 28px; background: none; border: 0; border-radius: 0; }
+html[data-mobile] :is(#editor, .page-view) .ProseMirror table { display: block; max-width: 100%; overflow-x: auto; }
+html[data-mobile] :is(#editor, .page-view) .ProseMirror pre { overflow-x: auto; max-width: 100%; }
+html[data-mobile] :is(#editor, .page-view) .ProseMirror img { display: inline-block; max-width: 100%; height: auto; border-radius: 10px; }
+html[data-mobile] :is(#editor, .page-view) .codeblock { max-width: 100%; border-radius: 12px; margin: 14px 0; overflow: hidden; }
+html[data-mobile] :is(#editor, .page-view) .cb-head { max-width: 100%; }
+html[data-mobile] :is(#editor, .page-view) .cb-title, html[data-mobile] :is(#editor, .page-view) .cb-lang { min-width: 45px; min-height: 34px; font-size: 12px; }
+html[data-mobile] :is(#editor, .page-view) .cb-head button { min-width: 34px; min-height: 34px; }
+html[data-mobile] :is(#editor, .page-view) .fold-heading button { min-height: 38px; }
 /* 标题折叠的三角(0.5.10,见 docs/design/heading-fold.md):一直淡淡地显示在正文左边 -19 到 -1,没有底色,
    对齐标题第一行的中线;能点到的地方 32×32,右边不超过正文开头,不挡住点标题文字 */
 html[data-mobile] #editor .hfold-toggle {
@@ -634,6 +634,17 @@ html[data-mobile] .backlinks-list .bl-page { font-weight: 650; }
 html[data-mobile] .backlinks-list .bl-book { color: var(--subtle); font-size: 12px; font-weight: 500; }
 html[data-mobile] .backlinks-list .bl-line { min-height: 36px; color: var(--subtle); font-size: 14px; }
 html[data-mobile] .backlinks-list .bl-empty { padding: 18px 2px; color: var(--subtle); }
+/* 历史版本(0.5.14):点一个版本先看它和现在的内容差在哪(对比的颜色在 style.css 的 .pd-*),也能看全文;
+   样子和编辑区一样(见 js/richview.js),太长时在框里滚动 */
+html[data-mobile] #history-view { max-height: 55vh; margin: 8px 0 0; overflow-y: auto; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); }
+html[data-mobile] #history-view .page-view .ProseMirror { min-height: 0; padding: 10px 14px 12px 20px; font-size: 15px; line-height: 1.65; }
+html[data-mobile] #history-view .page-view .ProseMirror > :first-child { margin-top: 0; }
+html[data-mobile] #history-view .page-view .ProseMirror blockquote.pd-block { background: var(--pd-bg); }
+html[data-mobile] #history-modes { margin-top: 8px; }
+html[data-mobile] .pd-sum { gap: 6px; font-size: 12.5px; font-weight: 500; }
+html[data-mobile] #history-sum { margin: 10px 2px 0; }
+html[data-mobile] #history-list .bl-page { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+html[data-mobile] .pd-more { min-height: 40px; font-size: 13px; }
 /* 点了那一行过去以后,链接所在的那一段闪一下(盖在那一段上面,不挡手指) */
 html[data-mobile] .bl-flash { position: absolute; pointer-events: none; border-radius: 6px; background: var(--accent); opacity: 0;
   animation: bl-flash 1.6s ease-out; }
@@ -662,8 +673,8 @@ html[data-mobile] .scroll-title.on .scroll-title-text { visibility: visible; opa
 }
 
 /* 二级标题前的色条:画在标题左边,标题本身照常排版换行(粗体、链接、代码不会被拆成几列) */
-html[data-mobile][data-layout="clean"] #editor .ProseMirror h2 { position: relative; padding-left: 13px; }
-html[data-mobile][data-layout="clean"] #editor .ProseMirror h2:not(.is-empty)::before { content: ""; position: absolute; left: 0; top: .25em;
+html[data-mobile][data-layout="clean"] :is(#editor, .page-view) .ProseMirror h2 { position: relative; padding-left: 13px; }
+html[data-mobile][data-layout="clean"] :is(#editor, .page-view) .ProseMirror h2:not(.is-empty)::before { content: ""; position: absolute; left: 0; top: .25em;
   width: 4px; height: .9em; border-radius: 2px; background: var(--ui-grad); }
 
 /* 阅读时底栏里的「笔记」「编辑」(底栏本身见上面 .read-capsule) */

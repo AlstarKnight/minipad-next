@@ -96,6 +96,7 @@ const DEFAULT_SETTINGS = {
   find_bar_pos: "top",
   find_color: "",
   conflict_mode: "copy",
+  page_history: false,
   webdav_enabled: false,
   webdav_server: "",
   webdav_user: "",
@@ -243,6 +244,7 @@ function load() {
   if (typeof db.book !== "string") db.book = "";
   if (!Array.isArray(db.backups)) db.backups = [];
   if (!Array.isArray(db.trash)) db.trash = [];
+  if (!db.history || typeof db.history !== "object") db.history = {};
   return db;
 }
 
@@ -290,6 +292,20 @@ function conflictName(name) {
   const pad = (n) => String(n).padStart(2, "0");
   const suffix = ` (冲突 ${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}.${pad(d.getMinutes())})`;
   return [...name].slice(0, 80 - [...suffix].length).join("").trimEnd() + suffix;
+}
+
+// 历史版本(0.5.14):和 notes.rs 的 keep_history 一样,空白和最近一份一样的不留,十分钟内最多一份(force 时不管),最多 20 份
+const HISTORY_GAP = 10 * 60;
+function keepHistory(db, book, name, old, force = false) {
+  if (!old.trim()) return;
+  const list = (db.history[book + "\n" + name] ||= []);
+  const now = Math.floor(Date.now() / 1000);
+  if (list[0] && (list[0].content === old || (!force && now - list[0].saved < HISTORY_GAP))) return;
+  const d = new Date(now * 1000);
+  const pad = (n) => String(n).padStart(2, "0");
+  const stamp = `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}-${pad(list.length + 1)}`;
+  list.unshift({ stamp, saved: now, content: old });
+  list.length = Math.min(list.length, 20);
 }
 
 // 和后端一样整理 F5 的日期格式:去掉首尾空格,最多 64 个字(按字算),空着就用默认的
@@ -458,6 +474,7 @@ export function mockApi() {
         b.files[copy] = now;
         conflict = { name: copy, content: now };
       }
+      if (db.settings.page_history && now != null && now !== content) keepHistory(db, book, name, now);
       b.files[name] = content;
       return { conflict };
     },
@@ -588,6 +605,25 @@ export function mockApi() {
       const n = db.trash.length;
       db.trash = [];
       return n;
+    },
+    page_history: ({ book, name }) => (db.history[book + "\n" + name] || []).map(({ stamp, saved, content }) => ({
+      stamp, saved, size: content.length, preview: [...content.split(/\s+/).filter(Boolean).join(" ")].slice(0, 80).join(""),
+    })),
+    read_history: ({ book, name, stamp }) => {
+      const v = (db.history[book + "\n" + name] || []).find((h) => h.stamp === stamp);
+      if (!v) throw "这个历史版本已经不在了";
+      return v.content;
+    },
+    restore_history: ({ book, name, stamp }) => {
+      const v = (db.history[book + "\n" + name] || []).find((h) => h.stamp === stamp);
+      if (!v) throw "这个历史版本已经不在了";
+      const b = bookOf(book);
+      if (!has(b.files, name)) throw `找不到页面「${name}」`;
+      backup();
+      // 现在的内容已经在历史里(刚从历史恢复过来)就不再多留
+      const list = db.history[book + "\n" + name];
+      if (!list.some((h) => h.content === b.files[name])) keepHistory(db, book, name, b.files[name], true);
+      b.files[name] = v.content;
     },
     set_current_book: ({ book }) => void (db.book = book),
     // 测试用 __mockControl.backupSkipped 模拟最近一份备份跳过的文件

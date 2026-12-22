@@ -1,6 +1,6 @@
 [package]
 name = "minipad-next"
-version = "0.5.13"
+version = "0.5.14"
 description = "Minipad Next"
 authors = ["AlstarKnight"]
 repository = "https://github.com/AlstarKnight/minipad-next"

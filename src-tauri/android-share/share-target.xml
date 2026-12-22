@@ -131,3 +131,14 @@
                 <data android:mimeType="*/*" />
             </intent-filter>
         </activity-alias>
+        <!-- 快速记录(0.5.14):下拉通知栏里的「快速记录」磁贴,点了打开 Minipad 弹出一个框记一条(见 MainActivity.kt 的 QuickNoteTile) -->
+        <service
+            android:name=".QuickNoteTile"
+            android:exported="true"
+            android:icon="@drawable/ic_quick_note"
+            android:label="快速记录"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>

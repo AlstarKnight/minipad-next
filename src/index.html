@@ -761,6 +761,9 @@
             </div>
             <div class="row"><span id="set-backup-info" class="muted"></span><button id="set-open-backup" class="link">打开备份文件夹</button></div>
             <p id="set-backup-skipped" class="backup-skipped" hidden></p>
+            <h3>历史版本</h3>
+            <label class="row check"><input id="set-page-history" type="checkbox" /> <span>保存时留下页面原来的内容:右键标签 → 历史版本,看改了什么,也能恢复</span></label>
+            <p class="muted">同一页十分钟内最多留一份,最多 20 份,只在这台电脑上,不同步,也不进每日备份。关掉以后不再多留,已经留下的还在,再打开又能看到。</p>
             <h3>回收站</h3>
             <div class="row">
               <span class="muted grow">删掉的页面和笔记本先放进回收站(笔记文件夹里的 .trash),可以恢复,也可以彻底删除</span>
@@ -828,6 +831,30 @@
         <button id="import-back" hidden>上一步</button>
         <button id="import-cancel">取消</button>
         <button id="import-ok" class="primary" disabled>预览</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 历史版本(见 js/history.js,设置里打开才有):标签右键菜单打开,点一个版本在下面看它和现在的内容差在哪,也能看全文 -->
+  <div id="history" class="overlay" hidden>
+    <div class="panel form trash-panel">
+      <h2 id="history-title">历史版本</h2>
+      <p class="muted">同一页十分钟内最多留一份,最多 20 份,只在这台电脑上。恢复前现在的内容也会先留一份。</p>
+      <div id="history-list" role="list"></div>
+      <div id="history-look" hidden>
+        <div class="hi-bar">
+          <div class="hi-modes" role="group" aria-label="怎么看这个版本">
+            <button type="button" data-mode="diff">和现在比</button>
+            <button type="button" data-mode="text">全文</button>
+          </div>
+          <span id="history-sum" class="pd-sum"></span>
+        </div>
+        <div id="history-view"></div>
+      </div>
+      <p id="history-error" class="error" hidden></p>
+      <div class="actions">
+        <span class="grow"></span>
+        <button id="history-close" class="primary">关闭</button>
       </div>
     </div>
   </div>

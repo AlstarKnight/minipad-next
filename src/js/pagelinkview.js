@@ -100,7 +100,9 @@ function paint(root, name, value) {
 }
 
 // ---------- 显示 ----------
-function decorate(doc, from = 0, to = doc.content.size) {
+// 历史版本里也标出来,只是点了不跳(见 richview.js)
+export const pageLinkDecorations = (doc) => decorate(doc, 0, doc.content.size, false);
+function decorate(doc, from = 0, to = doc.content.size, clickable = true) {
   const home = opts.on ? host.home() : null;
   if (home == null) return [];
   const idx = linkIndex();
@@ -119,7 +121,7 @@ function decorate(doc, from = 0, to = doc.content.size) {
         const title = r.book == null
           ? `没有「${r.bookLabel}」这个笔记本`
           : r.exists ? `${hint}打开「${r.page}」` : `还没有「${r.page}」这一页,${hint}新建`;
-        out.push(Decoration.inline(a, b, { class: r.exists ? "page-link" : "page-link broken", "data-page-link": l.target, title }, { pageLink: true, target: l.target }));
+        out.push(Decoration.inline(a, b, { class: r.exists ? "page-link" : "page-link broken", ...(clickable && { "data-page-link": l.target, title }) }, { pageLink: true, target: l.target }));
         out.push(Decoration.inline(a, a + 2, { class: "page-link-mark" }));
         out.push(Decoration.inline(b - 2, b, { class: "page-link-mark" }));
       }

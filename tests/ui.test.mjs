@@ -57,6 +57,10 @@ const SETTINGS = {
   backup_dir: "",
 };
 
+// 历史版本按编辑器的样子显示:各种块都有一点,新旧两版
+const RICH_OLD = "# 周会\n\n今天**下午三点**开会,见 [[另一页]] 和[官网](https://example.com)。\n\n1. 确认预算\n2. 联系供应商\n3. 整理合同\n\n- [ ] 发通知\n\n```js 启动\nconst port = 3000;\n```\n\n| 人 | 时间 |\n| --- | --- |\n| 小李 | 周二 |\n\n> [!fold]- 备注\n>\n> 里面的字\n\n![图](assets/a.png)\n";
+const RICH_NOW = "# 周会\n\n今天**上午三点**开会,见 [[另一页]] 和[官网](https://example.com)。\n\n1. 确认预算\n2. 整理合同\n3. 写会议纪要\n\n- [x] 发通知\n\n```js 启动\nconst port = 8080;\n```\n\n| 人 | 时间 |\n| --- | --- |\n| 小李 | 周四 |\n\n> [!fold]- 备注和提醒\n>\n> 里面的字\n\n![图](assets/a.png)\n";
+
 // 拼出模拟后端存在 localStorage 里的数据(spec 第 8 节的结构)。
 // books: { 笔记本名: { 页面名: 内容 } },「默认」笔记本的名字是 "";
 // active: { 笔记本名: 当前页面 },modes: { 笔记本名: { 页面名: "view" } },book: 当前笔记本
@@ -5630,6 +5634,179 @@ describe("0.3.10: trash, backup notes, import staging, quick switch, pinned tabs
     assert.ok(await p.isDisabled("#trash-empty"));
     await p.keyboard.press("Escape");
     await until(() => p.isHidden("#trash"), true, "Esc closes the trash");
+  });
+
+  ui("page history: off by default, nothing is kept and the tab menu has no entry; turned on in the settings, saves are kept; turned off again, the kept ones stay", { seed: seed({ "": { 首页: "第一版", 另一页: "x" } }) }, async (h) => {
+    const { p } = h;
+    const kept = async () => ((await h.stored()).history?.["\n首页"] || []).map((v) => v.content);
+    const type = async (text, want) => {
+      await p.click("#editor");
+      await p.keyboard.press("Control+End");
+      await p.keyboard.type(text);
+      await until(() => h.mockFile("", "首页"), want, "saved");
+    };
+    const inMenu = async () => {
+      await h.tabMenu("首页");
+      const n = await p.locator('#ctx button[data-act="history"]').count();
+      await p.keyboard.press("Escape");
+      return n;
+    };
+    const turn = async (on) => {
+      await p.click("#btn-settings");
+      await settingsPage(p, "data");
+      assert.equal(await p.isChecked("#set-page-history"), !on);
+      await p.setChecked("#set-page-history", on);
+      await p.click("#set-save");
+      await until(() => p.isHidden("#settings"), true, "settings saved");
+    };
+    await type("1", "第一版1");
+    assert.deepEqual(await kept(), []);
+    assert.equal(await inMenu(), 0);
+    await turn(true);
+    assert.equal(await inMenu(), 1);
+    await type("2", "第一版12");
+    assert.deepEqual(await kept(), ["第一版1"]);
+    await turn(false);
+    assert.equal(await inMenu(), 0);
+    await type("3", "第一版123");
+    assert.deepEqual(await kept(), ["第一版1"], "what was kept stays");
+  });
+
+  ui("page history: a version is shown against the current content, unchanged parts folded; the whole text is one click away", { seed: {
+    ...seed({ "": { 首页: `今天上午开会\n\n${Array.from({ length: 9 }, (_, i) => `第 ${i + 1} 段没有变`).join("\n\n")}\n\n新加的一段` } }),
+    settings: { ...SETTINGS, page_history: true },
+    history: { "\n首页": [
+      { stamp: "20261221-150000-02", saved: 1797000000, content: `今天上午开会\n\n${Array.from({ length: 9 }, (_, i) => `第 ${i + 1} 段没有变`).join("\n\n")}\n\n新加的一段` },
+      { stamp: "20261221-090500-01", saved: 1796990000, content: `今天下午开会\n\n${Array.from({ length: 9 }, (_, i) => `第 ${i + 1} 段没有变`).join("\n\n")}` },
+    ] },
+  } }, async (h) => {
+    const { p } = h;
+    await h.tabMenu("首页");
+    await p.click('#ctx button[data-act="history"]');
+    // 打开就显示最新那一版;每一行写着后来加了、删了多少字
+    const sums = () => p.$$eval("#history-list .pd-sum", (els) => els.map((e) => [...e.children].map((c) => c.textContent)));
+    await until(sums, [["和现在的内容一样"], ["后来加了 6 字", "后来删了 1 字"]], "each version says how much changed since");
+    assert.deepEqual(await p.$$eval("#history-list .trash-item", (els) => els.map((e) => e.classList.contains("active"))), [true, false]);
+    assert.equal(await p.textContent("#history-sum"), "和现在的内容一样");
+    await p.locator("#history-list .hi-body").nth(1).click();
+    const rows = () => p.$$eval("#history-view .ProseMirror > *", (els) => els.filter((e) => getComputedStyle(e).display !== "none").map((e) => [e.className, e.innerHTML]));
+    await until(rows, [
+      ["", '今天<del class="pd-del">下</del><ins class="pd-add">上</ins>午开会'],
+      ["", "第 1 段没有变"],
+      ["pd-more ProseMirror-widget", "⋯ 7 段没有变 ⋯"],
+      ["", "第 9 段没有变"],
+      ["pd-block pd-block-add", "新加的一段"],
+    ], "only what changed, with a little around it");
+    await p.click("#history-view .pd-more");
+    assert.equal((await rows()).length, 11, "the folded paragraphs open");
+    // 全文:旧内容,不带标记;换一个版本时还是看全文
+    await p.click('#history-look [data-mode="text"]');
+    assert.ok(await p.isHidden("#history-sum"));
+    assert.deepEqual((await rows())[0], ["", "今天下午开会"]);
+    await p.locator("#history-list .hi-body").nth(0).click();
+    await until(async () => (await rows())[0], ["", "今天上午开会"], "another version");
+    assert.ok(await p.isHidden("#history-sum"));
+    await p.click('#history-look [data-mode="diff"]');
+    assert.ok(await p.isVisible("#history-sum"));
+    assert.equal(await p.locator("#history-view .pd-more").count(), 0, "an unchanged page is shown whole");
+    await p.click("#history-close");
+    assert.equal(await p.locator("#history-view .ProseMirror").count(), 0, "the viewer is taken down with the window");
+  });
+
+  ui("page history: a version looks like it does in the editor, not like Markdown source, with the changes marked on it; nothing in it can be edited", { seed: {
+    ...seed({ "": { 首页: RICH_NOW, 另一页: "x" }, 工作: { 周报: "y" } }),
+    settings: { ...SETTINGS, page_history: true },
+    history: { "\n首页": [{ stamp: "20261221-090500-01", saved: 1796990000, content: RICH_OLD }] },
+  } }, async (h) => {
+    const { p } = h;
+    await p.evaluate(() => { window.__opened = []; window.open = (url) => window.__opened.push(url); window.__mockImage = (book, src) => "data:image/gif;base64,R0lGODlhAQABAAAAACw=#" + book + "|" + src; });
+    await h.tabMenu("首页");
+    await p.click('#ctx button[data-act="history"]');
+    const html = (sel) => p.$$eval(`#history-view .ProseMirror ${sel}`, (els) => els.map((e) => e.innerHTML));
+    const texts = (sel) => p.$$eval(`#history-view .ProseMirror ${sel}`, (els) => els.map((e) => e.textContent));
+    await p.locator("#history-view .ProseMirror").waitFor();
+    // 列表里的开头也不带 Markdown 的符号
+    await until(() => p.textContent("#history-list .ti-preview"), "周会 今天下午三点开会,见 [[另一页]] 和官网。 确认预算 联系供应商 整理合同 发通知 const port = 3000; 人 时间 小李 周二 备注 里面的字", "plain words in the list");
+    // 和现在比:改动标在排好版的内容上
+    assert.deepEqual(await texts("h1"), ["周会"]);
+    assert.deepEqual(await html("p > strong"), ['<del class="pd-del">下</del><ins class="pd-add">上</ins>午三点']);
+    assert.deepEqual(await p.$$eval("#history-view ol > li", (els) => els.map((e) => [e.value, e.className, e.textContent])), [[1, "", "确认预算"], [2, "pd-block pd-block-del", "联系供应商"], [2, "", "整理合同"], [3, "pd-block pd-block-add", "写会议纪要"]]);
+    assert.deepEqual(await p.$$eval('#history-view li[data-item-type="task"]', (els) => els.map((e) => [e.dataset.checked, e.className])), [["true", "pd-block pd-block-fmt"]]);
+    assert.deepEqual(await texts(".codeblock code"), ["const port = 30008080;"]);
+    assert.deepEqual(await texts(".codeblock code .hljs-keyword"), ["const"]);
+    assert.deepEqual(await texts("td .pd-del, .ProseMirror td .pd-add"), ["二", "四"]);
+    // 折叠块里有改动:先展开;标题改了的也标出来,点三角收起
+    assert.deepEqual(await html(".fold-title"), ['备注<ins class="pd-add">和提醒</ins>']);
+    assert.equal(await p.locator("#history-view .fold-block.fold-closed").count(), 0);
+    await p.click("#history-view .fold-toggle");
+    assert.equal(await p.locator("#history-view .fold-block.fold-closed").count(), 1);
+    assert.deepEqual(await p.$$eval("#history-sum > *", (els) => els.map((e) => e.textContent)), ["后来加了 14 字", "后来删了 11 字", "改了格式"]);
+
+    // 全文:旧内容,和编辑器里的样子一样
+    await p.click('#history-look [data-mode="text"]');
+    assert.deepEqual(await html("p > strong"), ["下午三点"]);
+    assert.deepEqual(await texts(".codeblock code"), ["const port = 3000;"]);
+    assert.equal(await p.inputValue("#history-view .cb-title"), "启动");
+    assert.equal((await texts(".page-link")).join(""), "[[另一页]]");
+    assert.match(await p.getAttribute('#history-view img[alt="图"]', "src"), /#\|assets\/a\.png$/);
+    assert.equal(await p.locator("#history-view .fold-block.fold-closed").count(), 1, "closed the way it was saved");
+    assert.equal(await p.locator("#history-view :is(.pd-add, .pd-del, .pd-block, .pd-more)").count(), 0);
+    const font = (root, sel) => p.$eval(`${root} .ProseMirror ${sel}`, (e) => { const s = getComputedStyle(e); return [s.fontSize, s.fontWeight, s.color, s.lineHeight, s.backgroundColor]; });
+    for (const sel of ["h1", "p", "strong", "ol", "blockquote", ".codeblock", "th", "a[href]"]) assert.deepEqual(await font("#history-view", sel), await font("#editor", sel), sel);
+
+    // 只能看:打字、点任务方框不改;点链接不跳走,Ctrl+点击才打开
+    const before = await p.innerHTML("#history-view .ProseMirror");
+    const task = await p.locator('#history-view li[data-item-type="task"]').boundingBox();
+    await p.mouse.click(task.x - 12, task.y + 10);
+    await p.keyboard.type("abc");
+    assert.equal(await p.innerHTML("#history-view .ProseMirror"), before);
+    const url = p.url();
+    await p.click("#history-view a[href]");
+    assert.deepEqual(await p.evaluate(() => window.__opened), []);
+    await p.click("#history-view a[href]", { modifiers: ["Control"] });
+    await until(() => p.evaluate(() => window.__opened), ["https://example.com"], "Ctrl+click opens the link");
+    assert.equal(p.url(), url);
+    await p.keyboard.press("Escape");
+    await until(() => p.isHidden("#history"), true, "Esc closes it");
+    assert.equal(await h.mockFile("", "首页"), RICH_NOW, "the page is not touched");
+  });
+
+  ui("page history: saving keeps the old content; the tab menu lists versions, shows one, restores it after asking, and the content before the restore is kept too", { seed: { ...seed({ "": { 首页: "第一版" } }), settings: { ...SETTINGS, page_history: true } } }, async (h) => {
+    const { p } = h;
+    await h.tabMenu("首页");
+    await p.click('#ctx button[data-act="history"]');
+    await p.locator("#history").waitFor();
+    assert.equal(await p.textContent("#history-title"), "「首页」的历史版本");
+    assert.equal(await p.getAttribute("#history-list", "data-empty"), "这一页还没有留下历史版本,改过保存以后就有了");
+    assert.equal(await p.locator("#history-list .trash-item").count(), 0);
+    await p.keyboard.press("Escape");
+    await until(() => p.isHidden("#history"), true, "Esc closes it");
+
+    await p.click("#editor");
+    await p.keyboard.press("Control+End");
+    await p.keyboard.type(",改过");
+    await until(() => h.mockFile("", "首页"), "第一版,改过", "saved");
+    await h.tabMenu("首页");
+    await p.click('#ctx button[data-act="history"]');
+    const rows = () => p.$$eval("#history-list .ti-preview", (els) => els.map((e) => e.textContent));
+    await until(rows, ["第一版"], "the content before the edit is kept");
+    await until(() => p.innerHTML("#history-view .ProseMirror"), '<p>第一版<ins class="pd-add">,改过</ins></p>', "the newest version is shown right away");
+    // 取消:什么都不动,窗口还开着
+    await p.click('#history-list button[data-act="restore"]');
+    await p.click("#dialog-cancel");
+    assert.ok(await p.isVisible("#history"));
+    assert.equal(await h.mockFile("", "首页"), "第一版,改过");
+    await p.click('#history-list button[data-act="restore"]');
+    assert.match(await p.textContent("#dialog-msg"), /现在的内容会先留一份/);
+    await p.click("#dialog-ok");
+    await until(() => p.isHidden("#history"), true, "closes after restoring");
+    await until(h.editor, "第一版", "the editor shows the restored content");
+    assert.match(await h.toast(), /^已恢复到 /);
+    await h.tabMenu("首页");
+    await p.click('#ctx button[data-act="history"]');
+    await until(rows, ["第一版,改过", "第一版"], "the content before the restore is kept first");
+    await p.click("#history-close");
+    await until(() => p.isHidden("#history"), true);
   });
 
   ui("trash: a notebook comes back with its pages; from the settings the trash opens on top and Esc returns there; empty it all", { seed: seed({ "": { 首页: "hello" }, 旧的: { a: "1", b: "2" }, 工作: { 周报: "本周" } }) }, async (h) => {

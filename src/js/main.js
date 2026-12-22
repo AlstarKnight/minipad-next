@@ -14,6 +14,7 @@ import { openSearch, bindSearch } from "./search.js";
 import { openFind, closeFind, findAgain, bindFind } from "./findbar.js";
 import { bindImport, closeImport } from "./importer.js";
 import { bindTrash, closeTrash } from "./trash.js";
+import { bindHistory, closeHistory } from "./history.js";
 import { bindQuick } from "./quickswitch.js";
 import { openSettings, saveSettings, applySettings, applyEdgeAppearance, bindSettings, skippedText } from "./settings.js";
 import { bindOutline } from "./outline.js";
@@ -254,7 +255,7 @@ async function showLocalPath(path) {
 
 // 有没有开着的弹层、菜单或对话框
 function anyOverlay() {
-  return dialogOpen() || ["#search", "#quick", "#settings", "#import", "#trash", "#books", "#book-manager", "#ctx"].some((sel) => !$(sel).hidden);
+  return dialogOpen() || ["#search", "#quick", "#settings", "#import", "#trash", "#history", "#books", "#book-manager", "#ctx"].some((sel) => !$(sel).hidden);
 }
 
 // 顶栏的 Aa 按钮、格式栏右边的收起按钮:显示 / 收起格式栏,记在设置里
@@ -387,6 +388,7 @@ function bindUi() {
   bindSettings();
   bindImport();
   bindTrash();
+  bindHistory();
   bindQuick();
   bindOutline();
   bindBacklinks();
@@ -409,6 +411,7 @@ function bindUi() {
       if (o.id === "dialog") closeDialog(false);
       else if (o.id === "import") closeImport();
       else if (o.id === "trash") closeTrash();
+      else if (o.id === "history") closeHistory();
       else closeOverlays();
     })
   );
@@ -443,7 +446,7 @@ function bindUi() {
       e.preventDefault();
       // 一次关一层:先关右键菜单,再关弹层,然后是查找栏、全屏编辑,都没有才隐藏窗口
       if (!$("#ctx").hidden) closeMenu();
-      else if (!closeImport() && !closeTrash() && !closeOverlays() && !closeFind()) {
+      else if (!closeImport() && !closeTrash() && !closeHistory() && !closeOverlays() && !closeFind()) {
         // 快速记录的小窗按 Esc 存好就收起;别的小窗不管
         if (isMiniWindow) {
           if (capturing()) void closeMini(false);

@@ -1,6 +1,6 @@
 // Android-only Milkdown editor. Persist Markdown; binary images go to the book's assets folder.
 import { $prose, Plugin, Selection, TextSelection } from "../vendor/milkdown.js";
-import { createEditor, editorDebug, showInEditor, syncContent, setMobileLocalPathEnabled, setLazyLongPages, toggleTask } from "./editor.js";
+import { createEditor, editorDebug, parse, showInEditor, syncContent, setMobileLocalPathEnabled, setLazyLongPages, toggleTask } from "./editor.js";
 import { imageSrc } from "./images.js";
 import { state as desktopState } from "./state.js";
 import { setSelectionBar, setFormatBarItems } from "./formatbar.js";
@@ -10,6 +10,8 @@ import { makeSharedColorTools, setColorLibrarySaver, refreshSharedColors } from 
 import { ask, askText, closeDialog, closeMenu, dialogOpen, openMenu, toast } from "./ui.js";
 import { setPageLinkHost, pageNamesChanged, applyPageLinkSettings, linkIndex, linkPosition } from "./pagelinkview.js";
 import { resolveTarget, retarget, fileName, backlinks } from "./pagelinks.js";
+import { pageDiff, diffSummary, docPreview } from "./pagediff.js";
+import { showRich, closeRich } from "./richview.js";
 import { nameScore, termsOf } from "./match.js";
 import { BOOK_ICONS, bookIcon, iconColor } from "./bookicons.js";
 import { applyExpandSettings, setExpandHost } from "./expand.js";
@@ -549,6 +551,9 @@ function placeControls() {
   placeFab();
 }
 
+// 写一页:历史版本开着时,后端先把原来的内容留一份
+const saveNote = (args) => invoke("mobile_save_note", { ...args, pageHistory: look.page_history });
+
 async function flush() {
   clearTimeout(timer);
   if (saving) await saving;
@@ -557,7 +562,7 @@ async function flush() {
     const content = note.sourceOnly ? source.value : markdown();
     dirty = false;
     notify("保存中…");
-    saving = invoke("mobile_save_note", {
+    saving = saveNote({
       book: note.book, name: note.name, content, expected: note.disk,
     });
     try {
@@ -714,6 +719,7 @@ document.addEventListener("keydown", (e) => {
     return;
   }
   if (e.key === "Escape" && !backlinksSheet.hidden) showBacklinksSheet(false);
+  else if (e.key === "Escape" && !historySheet.hidden) closeHistoryLayer();
   else if (e.key === "Escape" && !outlineSheet.hidden) showOutline(false);
   else if (e.key === "Escape" && !moreSheet.hidden) showMore(false);
   else if (e.key === "Escape" && !settingsSheet.hidden) showSettings(false);
@@ -903,7 +909,7 @@ async function newFromTemplate(templateBook, template) {
     const content = fillVars(tpl.content, { ...vars, title: created, cursor: true });
     // 有编辑器不能原样保留的 HTML:直接写进文件,和别的这种页面一样用源码打开
     if (needsSource(content)) {
-      await invoke("mobile_save_note", { book, name: created, content: content.replace(CURSOR, ""), expected: "" });
+      await saveNote({ book, name: created, content: content.replace(CURSOR, ""), expected: "" });
       await refresh(book, created);
       return;
     }
@@ -1191,10 +1197,143 @@ function pageMenu(book, name, at) {
   openMenu([
     { id: "open", label: "打开", act: () => { void refresh(book, name).then(() => toggleDrawer(false)); } },
     ...(look.backlinks ? [{ id: "backlinks", label: "谁链接了这页", act: () => void showBacklinks(book, name) }] : []),
+    ...(look.page_history ? [{ id: "history", label: "历史版本", act: () => void showHistory(book, name) }] : []),
     { id: "sort", label: "调整顺序", act: () => setSorting(true) },
     { id: "delete", label: "删除页面", danger: true, act: () => void deletePage(book, name) },
   ], at.x, at.y);
 }
+
+// ---- 历史版本(0.5.14):保存时把原来的内容留一份(同一页十分钟内最多一份,最多 20 份,放在笔记本文件夹的
+// .history 里,不同步也不备份)。默认关闭,外观设置里打开。页面菜单里点开,列出时间、后来加了删了多少字和开头一段,
+// 点一个先看它和现在的内容差在哪(也能看全文,样子和编辑器里一样),再点「恢复这个版本」;恢复前现在的内容也先留一份 ----
+const historySheet = el("mobile-history");
+let historyList = [];
+let historyPage = null;
+let historyNow = null; // 这一页现在的内容(编辑器的文档)
+let historyLooking = null; // 正在看的版本:{ text: 全文, diff: 和现在的差别 },都是 showRich 要的样子
+let historyMode = "diff"; // 怎么看一个版本:diff 和现在比 / text 全文;这次运行里记着
+function showHistorySheet(open) {
+  historySheet.hidden = !open;
+  if (!open) closeRich();
+  el("history-backdrop").hidden = !open;
+}
+function historyTime(secs) {
+  const d = new Date(secs * 1000);
+  const pad = (n) => String(n).padStart(2, "0");
+  const year = d.getFullYear() === new Date().getFullYear() ? "" : `${d.getFullYear()}年`;
+  return `${year}${d.getMonth() + 1}月${d.getDate()}日 ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+async function showHistory(book, name) {
+  try {
+    await flush();
+    historyList = await invoke("mobile_page_history", { book, name });
+    if (historyList.length) historyNow = parse((await invoke("mobile_read_note", { book, name })).content);
+  } catch (error) {
+    toast("没能读出历史版本:" + error, 5000);
+    return;
+  }
+  historyPage = { book, name };
+  el("history-page").textContent = `「${name}」` + (book === currentBook ? "" : `(${bookLabel(book)})`)
+    + ":保存时自动留下,只在这台手机上,不同步;同一页十分钟内最多一份,最多 20 份。点一个先看看改了什么,再决定恢复不恢复。";
+  const items = historyList.map((h, i) => {
+    const item = document.createElement("div");
+    item.className = "bl-item";
+    const time = document.createElement("button");
+    time.type = "button";
+    time.className = "bl-page";
+    time.dataset.i = String(i);
+    const sum = document.createElement("span");
+    sum.className = "pd-sum";
+    time.append(historyTime(h.saved), sum);
+    const preview = document.createElement("button");
+    preview.type = "button";
+    preview.className = "bl-line";
+    preview.dataset.i = String(i);
+    preview.textContent = h.preview || "(空白页)";
+    item.append(time, preview);
+    return item;
+  });
+  if (!items.length) {
+    const empty = document.createElement("div");
+    empty.className = "bl-empty";
+    empty.textContent = "这一页还没有留下历史版本,改过保存以后就有了";
+    items.push(empty);
+  }
+  el("history-list").replaceChildren(...items);
+  showHistoryLook(null);
+  if (!drawer.hidden) toggleDrawer(false);
+  showHistorySheet(true);
+  void countHistory();
+}
+const historyDoc = async (page, entry) => parse(await invoke("mobile_read_history", { book: page.book, name: page.name, stamp: entry.stamp }));
+// 每一行写上后来加了、删了多少字:各版本的开头常常一样,光看开头分不出改了什么。开头那段也换成不带 Markdown 符号的文字。一个个读,关掉或换了页就停
+async function countHistory() {
+  const page = historyPage;
+  for (const [i, entry] of historyList.entries()) {
+    const old = await historyDoc(page, entry).catch(() => null);
+    if (historyPage !== page || historySheet.hidden) return;
+    if (!old) continue;
+    const row = el("history-list").children[i];
+    row.querySelector(".bl-line").textContent = docPreview(old);
+    row.querySelector(".pd-sum").replaceChildren(...diffSummary(pageDiff(old, historyNow)));
+  }
+}
+// 看一个版本:列表换成它和现在的差别(或全文)和「返回列表」「恢复这个版本」;entry 是 null 时回到列表
+let historyEntry = null;
+function showHistoryLook(entry, doc) {
+  historyEntry = entry;
+  el("history-look").hidden = !entry;
+  el("history-list").hidden = !!entry;
+  el("history-page").hidden = !!entry;
+  if (!entry) return closeRich();
+  el("history-when").textContent = `${historyTime(entry.saved)} 的版本:`;
+  historyLooking = { text: { doc }, diff: pageDiff(doc, historyNow) };
+  el("history-sum").replaceChildren(...diffSummary(historyLooking.diff));
+  showHistoryMode();
+}
+function showHistoryMode() {
+  for (const b of el("history-modes").children) b.setAttribute("aria-pressed", String(b.dataset.mode === historyMode));
+  el("history-sum").hidden = historyMode !== "diff";
+  showRich(el("history-view"), historyLooking[historyMode], historyPage.book);
+}
+async function lookHistory(entry) {
+  const page = historyPage;
+  try {
+    showHistoryLook(entry, await historyDoc(page, entry));
+  } catch (error) {
+    toast("没能读出这个版本:" + error, 5000);
+  }
+}
+// 返回键、Esc:在看某个版本时先回到列表,再按一次才关掉
+function closeHistoryLayer() {
+  if (historyEntry) showHistoryLook(null);
+  else showHistorySheet(false);
+}
+async function restoreHistory(entry) {
+  const page = historyPage;
+  if (!page || !(await ask(`把「${page.name}」恢复成 ${historyTime(entry.saved)} 的样子?\n现在的内容会先留一份,还能再换回来。`, "恢复"))) return;
+  try {
+    await flush();
+    await invoke("mobile_restore_history", { book: page.book, name: page.name, stamp: entry.stamp });
+  } catch (error) {
+    toast("没能恢复:" + error, 5000);
+    return;
+  }
+  showHistorySheet(false);
+  scheduleMobileSync();
+  await refresh(page.book, page.name);
+  toast(`已恢复到 ${historyTime(entry.saved)} 的版本`);
+}
+el("history-list").addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-i]");
+  const entry = b && historyList[Number(b.dataset.i)];
+  if (entry) void lookHistory(entry);
+});
+for (const b of el("history-modes").children) b.addEventListener("click", () => { historyMode = b.dataset.mode; showHistoryMode(); });
+el("history-back").addEventListener("click", () => showHistoryLook(null));
+el("history-restore").addEventListener("click", () => { if (historyEntry) void restoreHistory(historyEntry); });
+el("close-history").addEventListener("click", () => showHistorySheet(false));
+el("history-backdrop").addEventListener("click", () => showHistorySheet(false));
 
 // ---- 谁链接了这页(0.5.6):页面菜单里点开,底部弹出链接到这一页的页面和链接所在的那一行,点一下过去。
 // 手机上的页面是用到时才读的,所以只在点开时让 Rust 读一遍有链接的页面,平时不查
@@ -1537,7 +1676,7 @@ async function updateBookLinks(old, renamed) {
   let done = 0;
   for (const e of edits) {
     try {
-      await invoke("mobile_save_note", { book: e.book, name: e.name, content: e.after, expected: e.before });
+      await saveNote({ book: e.book, name: e.name, content: e.after, expected: e.before });
       done++;
     } catch { /* 那一页刚被别处改过:不动它 */ }
   }
@@ -1824,7 +1963,7 @@ async function performMobileSync(confirmed) {
   try {
     await flush();
     showSyncBadge("syncing");
-    const result = await invoke("mobile_webdav_sync_now", { config: syncSettings, confirmDeletes: confirmed });
+    const result = await invoke("mobile_webdav_sync_now", { config: syncSettings, confirmDeletes: confirmed, pageHistory: look.page_history });
     if (result?.rescan_needed) scheduleMobileSync(true);
     await showSyncStatus();
     // 有尚未保存的输入时保持原状态；下次保存会按 expected 留冲突副本。
@@ -2030,6 +2169,8 @@ function loadLook() {
     page_link_cn_brackets: saved.page_link_cn_brackets !== false,
     page_link_color: tidyAccent(typeof saved.page_link_color === "string" ? saved.page_link_color : ""),
     page_link_broken_color: tidyAccent(typeof saved.page_link_broken_color === "string" ? saved.page_link_broken_color : ""),
+    // 历史版本(0.5.14,和电脑版设置里的同名字段一样),默认不开
+    page_history: saved.page_history === true,
     // 谁链接了这页(0.5.6),默认不开
     backlinks: saved.backlinks === true,
     // 长按「新建页面」用模板新建(0.5.6);模板笔记本和电脑上是同一个
@@ -2135,6 +2276,7 @@ function applyLook() {
   for (const c of lookColors) c.show();
   applyPageLinkSettings(look, { mobile: true, tapEdit: look.link_tap_edit });
   el("look-calc").checked = look.calc_key === "equals";
+  el("look-page-history").checked = look.page_history;
   el("look-backlinks").checked = look.backlinks;
   el("more-backlinks").hidden = !look.backlinks;
   el("look-templates").checked = look.templates;
@@ -2202,6 +2344,7 @@ el("look-page-links").addEventListener("change", (e) => setLook({ page_links: e.
 for (const b of el("look-page-link-suggest").children) b.addEventListener("click", () => setLook({ page_link_suggest: b.dataset.suggest }));
 el("look-page-link-cn").addEventListener("change", (e) => setLook({ page_link_cn_brackets: e.target.checked }));
 el("look-calc").addEventListener("change", (e) => setLook({ calc_key: e.target.checked ? "equals" : "off" }));
+el("look-page-history").addEventListener("change", (e) => setLook({ page_history: e.target.checked }));
 el("look-backlinks").addEventListener("change", (e) => setLook({ backlinks: e.target.checked }));
 el("look-templates").addEventListener("change", (e) => setLook({ templates: e.target.checked }));
 el("look-template-book").addEventListener("change", (e) => setLook({ template_book: e.target.value.trim() || TEMPLATE_BOOK }));
@@ -2268,7 +2411,8 @@ function takeShared() {
   sharing = sharing.then(async () => {
     let shared = null;
     try { shared = JSON.parse(window.MinipadShare?.take() || "null"); } catch { /* 不是分享来的 */ }
-    if (shared) await receiveShare(shared);
+    if (shared?.quick) await quickNote();
+    else if (shared) await receiveShare(shared);
   });
   return sharing;
 }
@@ -2279,7 +2423,16 @@ function discardShared(files) {
   try { window.MinipadShare?.discard(JSON.stringify(files)); } catch { /* 安卓那边一天后自己清掉 */ }
 }
 
-async function receiveShare(shared) {
+// 快速记录(0.5.14):从下拉通知栏的「快速记录」磁贴、长按应用图标的「快速记录」打开 Minipad 时,
+// 弹出一个框记一条,和分享来的文字一样按「分享到 Minipad」的设置写进页面(默认「收集箱」),记完照设置回到原来的 App。
+// 分享的开关关着也照样记:那几个开关管的是别的 App 的分享列表。取消(或者什么都没写)时也照设置回到原来的 App
+async function quickNote() {
+  const text = await askText("快速记录", "", "记下");
+  if (text?.trim()) await receiveShare({ text, title: "" }, { quick: true });
+  else if (look.share_after !== "open") window.MinipadShare?.done("", true);
+}
+
+async function receiveShare(shared, { quick = false } = {}) {
   const back = look.share_after !== "open";
   // 回原来的 App 时用系统的提示(Minipad 已经退到后台了);写不进去时留在 Minipad
   const finish = (message, ok = true, slow = !ok) => {
@@ -2288,12 +2441,12 @@ async function receiveShare(shared) {
   };
   const files = Array.isArray(shared.files) ? shared.files : [];
   const skipped = Array.isArray(shared.skipped) ? [...shared.skipped] : [];
-  if (!shareAnyOn()) {
+  if (!quick && !shareAnyOn()) {
     discardShared(files);
     return finish("分享到 Minipad 已关闭,可以在 外观 → 分享到 Minipad 里打开", false);
   }
   // 「接收文字」关着时不记分享的文字(和图片、文件一起分享来的也不记)
-  const text = look.share_enabled ? shared : {};
+  const text = quick || look.share_enabled ? shared : {};
   const opts = { stamp: look.share_stamp, source: look.share_source };
   if (!files.length && !shareLines(text, opts).length) {
     if (skipped.length) return finish("没有记下来:" + shareSkippedText(skipped), false);
@@ -2337,7 +2490,7 @@ async function receiveShare(shared) {
       before = page.content;
       content = insertShare(before, lines, { where: look.share_where, format: look.share_format });
     }
-    const result = await invoke("mobile_save_note", { book: book.name, name, content, expected: before });
+    const result = await saveNote({ book: book.name, name, content, expected: before });
     scheduleMobileSync();
     if (!back) {
       await refresh(book.name, name);
@@ -2399,10 +2552,11 @@ applyLook();
 // 只在有东西开着时才接管返回键(Tauri 的 onBackButtonPress),全关了就交还,返回键照常让应用退到后台。
 const syncSheet = el("mobile-webdav-settings");
 const openMenus = () => [...document.querySelectorAll(".menu:not([hidden])")];
-const layerOpen = () => dialogOpen() || openMenus().length > 0 || !backlinksSheet.hidden || !outlineSheet.hidden || !findPanel.hidden || !moreSheet.hidden || !booksSheet.hidden || !syncSheet.hidden || !settingsSheet.hidden || !drawer.hidden;
+const layerOpen = () => dialogOpen() || openMenus().length > 0 || !historySheet.hidden || !backlinksSheet.hidden || !outlineSheet.hidden || !findPanel.hidden || !moreSheet.hidden || !booksSheet.hidden || !syncSheet.hidden || !settingsSheet.hidden || !drawer.hidden;
 function closeTopLayer() {
   if (dialogOpen()) closeDialog(false);
   else if (openMenus().length) for (const menu of openMenus()) menu.hidden = true;
+  else if (!historySheet.hidden) closeHistoryLayer();
   else if (!backlinksSheet.hidden) showBacklinksSheet(false);
   else if (!outlineSheet.hidden) showOutline(false);
   else if (!findPanel.hidden) showFind(false);
