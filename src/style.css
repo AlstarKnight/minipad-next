@@ -1626,13 +1626,44 @@ html[data-edge-style="hover"][data-edge-peek][data-edge="right"] #edge-expand { 
 /* ---------- 回收站(见 js/trash.js) ---------- */
 /* 和导入一样盖在设置上面 */
 #trash { z-index: 12; }
-/* 历史版本(0.5.14):和回收站一个样子;点一个版本,内容显示在列表下面 */
-#history-list { margin-top: 8px; border: 1px solid var(--code-border); border-radius: 6px; max-height: 32vh; overflow-y: auto; }
-#history-list:empty::after { content: attr(data-empty); display: block; padding: 10px 12px; color: var(--muted); font-size: 12.5px; }
-#history-list .trash-item.active { background: var(--accent-soft); }
+/* 历史版本(0.5.14):和回收站一个样子,宽一点;点一个版本,它和现在的内容差在哪显示在列表下面,占满剩下的地方。
+   手机也用这个样式文件,选择器都带上 #history,免得管到手机上的历史版本 */
+#history .panel { display: flex; flex-direction: column; max-width: 640px; }
+#history .panel > * { flex: none; }
+#history #history-list { margin-top: 8px; border: 1px solid var(--code-border); border-radius: 6px; max-height: 26vh; overflow-y: auto; }
+#history #history-list:empty::after { content: attr(data-empty); display: block; padding: 10px 12px; color: var(--muted); font-size: 12.5px; }
+#history .trash-item.active { background: var(--accent-soft); }
+#history .ti-name { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; }
+#history .ti-preview { -webkit-line-clamp: 1; }
 .hi-body { flex: 1; min-width: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
-#history-preview { margin: 8px 0 0; padding: 8px 10px; max-height: 28vh; overflow: auto; border: 1px solid var(--code-border); border-radius: 6px;
-  font-size: 12.5px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+#history #history-look { flex: 0 1 auto; display: flex; flex-direction: column; min-height: 140px; }
+#history #history-preview, #history #history-diff { flex: 0 1 auto; min-height: 0; margin: 8px 0 0; padding: 8px 10px; overflow: auto; border: 1px solid var(--code-border); border-radius: 6px;
+  font: inherit; font-size: 12.5px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+#history #history-diff { padding: 6px 0; }
+.hi-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; margin-top: 10px; font-size: 12.5px; }
+.hi-modes { display: flex; border: 1px solid var(--code-border); border-radius: 6px; overflow: hidden; }
+.form .hi-modes button { padding: 3px 10px; border: 0; border-radius: 0; background: none; color: var(--muted); font: inherit; cursor: pointer; }
+.form .hi-modes button[aria-pressed="true"] { background: var(--accent-soft); color: var(--text); font-weight: 600; }
+/* 两个版本的对比(见 js/pagediff.js,电脑和手机共用):后来加的绿色、+,后来删的红色、−、删除线,同一行里改了几个字的 ± 。
+   底色半透明,浅色深色都看得清,字还是正文的颜色 */
+:root { --pd-add: 46, 160, 67; --pd-del: 229, 72, 77; }
+.pd-row { position: relative; min-height: 1.6em; padding: 0 10px 0 26px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.pd-row::before { position: absolute; left: 10px; color: var(--muted); }
+.pd-row-add { background: rgba(var(--pd-add), .16); box-shadow: inset 3px 0 rgb(var(--pd-add)); }
+.pd-row-add::before { content: "+"; }
+.pd-row-del { background: rgba(var(--pd-del), .14); box-shadow: inset 3px 0 rgb(var(--pd-del)); text-decoration: line-through; text-decoration-color: rgba(var(--pd-del), .7); }
+.pd-row-del::before { content: "−"; }
+.pd-row-mod { box-shadow: inset 3px 0 var(--muted); }
+.pd-row-mod::before { content: "±"; }
+.pd-add, .pd-del { border-radius: 3px; }
+.pd-add { background: rgba(var(--pd-add), .28); text-decoration: none; }
+.pd-del { background: rgba(var(--pd-del), .24); }
+del.pd-del { text-decoration: line-through; text-decoration-color: rgb(var(--pd-del)); }
+.pd-sum { display: inline-flex; flex-wrap: wrap; gap: 4px; font-size: 11.5px; font-weight: normal; }
+.pd-chip { padding: 0 6px; }
+.pd-none { color: var(--muted); }
+.pd-more { display: block; width: 100%; margin: 4px 0; padding: 3px 0; border: 0; background: var(--code-bg); color: var(--muted); font: inherit; font-size: 12px; text-align: center; cursor: pointer; }
+.pd-more:hover { color: var(--text); }
 .trash-panel h2 .muted { font-size: 12px; font-weight: normal; }
 .trash-panel > p.muted { margin: 0 0 8px; font-size: 12px; line-height: 1.6; }
 #trash-list { margin-top: 8px; border: 1px solid var(--code-border); border-radius: 6px; max-height: 50vh; overflow-y: auto; }

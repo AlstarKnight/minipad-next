@@ -216,6 +216,8 @@ pub struct Settings {
     find_color: String,
     /// 同一页在这里和别处(网盘同步)都改过:copy 把那边的版本另存为冲突副本 / overwrite 用这边的覆盖
     conflict_mode: String,
+    /// 历史版本(0.5.14):保存和同步时把原来的内容留一份,右键标签能看、能恢复。默认关闭
+    page_history: bool,
     /// WebDAV 同步默认关闭，只有用户完成账号设置后才可运行。
     webdav_enabled: bool,
     webdav_server: String,
@@ -486,6 +488,7 @@ impl Default for Settings {
             find_bar_pos: "top".into(),
             find_color: String::new(),
             conflict_mode: "copy".into(),
+            page_history: false,
             webdav_enabled: false,
             webdav_server: String::new(),
             webdav_user: String::new(),
@@ -1453,13 +1456,14 @@ fn save_note(
 ) -> Result<SavedNote, String> {
     let _order = notes::io_order();
     maybe_backup(&app);
-    let keep_both = app
-        .state::<AppState>()
-        .settings
-        .lock()
-        .unwrap()
-        .conflict_mode
-        == "copy";
+    let keep = {
+        let state = app.state::<AppState>();
+        let s = state.settings.lock().unwrap();
+        notes::Keep {
+            both: s.conflict_mode == "copy",
+            history: s.page_history,
+        }
+    };
     let stamp = chrono::Local::now().format("%Y-%m-%d %H.%M").to_string();
     let _write = crate::syncer::WRITE_LOCK
         .lock()
@@ -1470,7 +1474,7 @@ fn save_note(
         &name,
         &content,
         expected.as_deref(),
-        keep_both,
+        keep,
         &stamp,
     )?;
     Ok(SavedNote {
@@ -2664,6 +2668,7 @@ async fn webdav_sync_now(
         confirm_deletes,
         delete_limit: s.webdav_delete_limit,
         delete_divisor: s.webdav_delete_divisor,
+        page_history: s.page_history,
     };
     let result = tauri::async_runtime::spawn_blocking(move || {
         let _run = crate::syncer::RUN_LOCK.lock().map_err(|e| e.to_string())?;
@@ -4591,6 +4596,8 @@ mod tests {
             (old.ctrl_f.as_str(), old.conflict_mode.as_str()),
             ("page", "copy")
         );
+        // 历史版本(0.5.14)默认关闭
+        assert!(!old.page_history);
     }
 
     #[test]

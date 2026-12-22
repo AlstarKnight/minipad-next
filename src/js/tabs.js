@@ -149,7 +149,7 @@ export function renderTabs() {
           { id: "move", label: "移到笔记本…" + away, act: () => openBooks(n), disabled: n.mini },
           ...groupItems,
           ...openItem,
-          { id: "history", label: "历史版本…" + away, act: () => void openHistory(n), disabled: n.mini || n.unreadable },
+          ...(state.settings?.page_history ? [{ id: "history", label: "历史版本…" + away, act: () => void openHistory(n), disabled: n.mini || n.unreadable }] : []),
           { id: "delete", label: n.pinned ? "删除页面(先取消固定)" : "删除页面" + away, act: () => deleteNote(n), danger: true, disabled: n.pinned || n.mini },
         ],
         e.clientX,

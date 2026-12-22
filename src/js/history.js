@@ -1,6 +1,7 @@
 // ---------- 历史版本(0.5.14):保存时自动留下的旧内容,可以看,也可以恢复 ----------
 // 存在笔记本文件夹的 .history 里(同一页十分钟内最多一份,最多 20 份,不同步也不备份),见 notes.rs 的 keep_history。
-// 从标签的右键菜单打开;点一个版本先在下面看内容,再点「恢复」。恢复前现在的内容也先留一份
+// 默认关闭,设置 → 数据 里打开以后标签的右键菜单里才有。每个版本写着后来加了、删了多少字;
+// 点一个在下面看它和现在的内容差在哪(也能看全文),再点「恢复」。恢复前现在的内容也先留一份
 import { api } from "./api.js";
 import { $ } from "./dom.js";
 import { state, book } from "./state.js";
@@ -8,9 +9,12 @@ import { toast, ask, focusEditor } from "./ui.js";
 import { flushAll, saveMeta } from "./save.js";
 import { mutate, applyDisk, readNotes } from "./sync.js";
 import { goTo } from "./tabs.js";
+import { pageDiff, diffSummary, renderDiff } from "./pagediff.js";
 
 let page = null; // { book, name }
+let now = ""; // 这一页现在的内容
 let items = [];
+let mode = "diff"; // 怎么看一个版本:diff 和现在比 / text 全文;这次运行里记着
 let busy = false;
 
 function when(secs) {
@@ -23,8 +27,9 @@ function when(secs) {
 export async function openHistory(n) {
   await flushAll();
   page = { book: book().name, name: n.name };
+  now = n.disk;
   $("#history-title").textContent = `「${n.name}」的历史版本`;
-  showPreview("");
+  $("#history-look").hidden = true;
   showError("");
   try {
     items = await api.invoke("page_history", page);
@@ -35,6 +40,21 @@ export async function openHistory(n) {
   render();
   $("#history").hidden = false;
   ($("#history-list button") || $("#history-close")).focus();
+  if (items.length) await look(items[0]);
+  await countChanges();
+}
+
+const versionText = (h) => api.invoke("read_history", { ...page, stamp: h.stamp });
+const rowOf = (h) => $("#history-list").children[items.indexOf(h)];
+
+// 每一行写上后来加了、删了多少字:各版本的开头常常一样,光看开头分不出改了什么。一个个读,窗口关了或换了页就停
+async function countChanges() {
+  const mine = page;
+  for (const h of items) {
+    const text = await versionText(h).catch(() => null);
+    if (page !== mine || $("#history").hidden) return;
+    if (text !== null) rowOf(h).querySelector(".pd-sum").replaceChildren(...diffSummary(pageDiff(text, now)));
+  }
 }
 
 // 关掉历史版本窗口,返回原来开着没有
@@ -56,15 +76,17 @@ function render() {
       row.setAttribute("role", "listitem");
       const body = document.createElement("button");
       body.className = "hi-body";
-      body.title = "看看这个版本的内容";
+      body.title = "看看这个版本和现在的内容差在哪";
       const name = document.createElement("div");
       name.className = "ti-name";
-      name.textContent = when(h.saved);
+      const sum = document.createElement("span");
+      sum.className = "pd-sum";
+      name.append(when(h.saved), sum);
       const preview = document.createElement("div");
       preview.className = "ti-preview";
       preview.textContent = h.preview || "(空白页)";
       body.append(name, preview);
-      body.addEventListener("click", () => look(h, row));
+      body.addEventListener("click", () => look(h));
       const restore = document.createElement("button");
       restore.className = "small";
       restore.dataset.act = "restore";
@@ -76,13 +98,29 @@ function render() {
   );
 }
 
-async function look(h, row) {
+async function look(h) {
+  const row = rowOf(h);
   for (const r of $("#history-list").children) r.classList.toggle("active", r === row);
   try {
-    showPreview(await api.invoke("read_history", { ...page, stamp: h.stamp }) || "(空白页)");
+    const text = await versionText(h);
+    if (!row.isConnected || !row.classList.contains("active")) return; // 读的时候又点了别的版本,或者换了页
+    const diff = pageDiff(text, now);
+    $("#history-sum").replaceChildren(...diffSummary(diff));
+    renderDiff($("#history-diff"), diff);
+    $("#history-preview").textContent = text || "(空白页)";
+    $("#history-preview").scrollTop = 0;
+    showMode();
+    $("#history-look").hidden = false;
   } catch (e) {
     showError(String(e));
   }
+}
+
+function showMode() {
+  for (const b of $("#history-look").querySelectorAll("[data-mode]")) b.setAttribute("aria-pressed", String(b.dataset.mode === mode));
+  $("#history-diff").hidden = mode !== "diff";
+  $("#history-sum").hidden = mode !== "diff";
+  $("#history-preview").hidden = mode !== "text";
 }
 
 async function restoreVersion(h) {
@@ -118,12 +156,6 @@ async function restoreVersion(h) {
   if (n) goTo(b, n);
 }
 
-function showPreview(text) {
-  const el = $("#history-preview");
-  el.textContent = text;
-  el.hidden = !text;
-}
-
 function showError(msg) {
   const el = $("#history-error");
   el.textContent = msg;
@@ -132,4 +164,7 @@ function showError(msg) {
 
 export function bindHistory() {
   $("#history-close").addEventListener("click", closeHistory);
+  for (const b of $("#history-look").querySelectorAll("[data-mode]")) {
+    b.addEventListener("click", () => { mode = b.dataset.mode; showMode(); });
+  }
 }

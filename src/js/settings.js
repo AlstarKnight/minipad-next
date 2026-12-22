@@ -293,6 +293,7 @@ export function openSettings() {
   $("#set-find-pos").value = s.find_bar_pos === "bottom" ? "bottom" : "top";
   findColor.show(s.find_color || "");
   $("#set-conflict").value = s.conflict_mode === "overwrite" ? "overwrite" : "copy";
+  $("#set-page-history").checked = s.page_history === true;
   $("#set-webdav-enabled").checked = s.webdav_enabled === true;
   $("#set-webdav-server").value = s.webdav_server || "";
   $("#set-webdav-user").value = s.webdav_user || "";
@@ -904,6 +905,7 @@ async function submitSettings() {
     find_bar_pos: $("#set-find-pos").value,
     find_color: findColor.value,
     conflict_mode: $("#set-conflict").value,
+    page_history: $("#set-page-history").checked,
     webdav_enabled: $("#set-webdav-enabled").checked,
     webdav_server: $("#set-webdav-server").value.trim(),
     webdav_user: $("#set-webdav-user").value.trim(),

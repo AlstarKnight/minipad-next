@@ -245,6 +245,7 @@ fn mobile_save_note(
     name: String,
     content: String,
     expected: String,
+    page_history: bool,
 ) -> Result<SaveResult, String> {
     let _order = notes::io_order();
     let stamp = chrono::Local::now().format("%Y-%m-%d %H.%M").to_string();
@@ -257,7 +258,10 @@ fn mobile_save_note(
         &name,
         &content,
         Some(&expected),
-        true,
+        notes::Keep {
+            both: true,
+            history: page_history,
+        },
         &stamp,
     )?;
     Ok(SaveResult {
@@ -601,6 +605,7 @@ async fn mobile_webdav_sync_now(
     app: AppHandle,
     config: MobileWebdavConfig,
     confirm_deletes: bool,
+    page_history: bool,
 ) -> Result<crate::syncer::SyncReport, String> {
     if !config.enabled {
         return Err("请先开启 WebDAV 同步".into());
@@ -628,6 +633,7 @@ async fn mobile_webdav_sync_now(
         confirm_deletes,
         delete_limit: config.delete_limit.clamp(1, 1000),
         delete_divisor: config.delete_divisor.clamp(1, 10),
+        page_history,
     };
     let result = tauri::async_runtime::spawn_blocking(move || {
         let _run = crate::syncer::RUN_LOCK.lock().map_err(|e| e.to_string())?;

@@ -96,6 +96,7 @@ const DEFAULT_SETTINGS = {
   find_bar_pos: "top",
   find_color: "",
   conflict_mode: "copy",
+  page_history: false,
   webdav_enabled: false,
   webdav_server: "",
   webdav_user: "",
@@ -473,7 +474,7 @@ export function mockApi() {
         b.files[copy] = now;
         conflict = { name: copy, content: now };
       }
-      if (now != null && now !== content) keepHistory(db, book, name, now);
+      if (db.settings.page_history && now != null && now !== content) keepHistory(db, book, name, now);
       b.files[name] = content;
       return { conflict };
     },

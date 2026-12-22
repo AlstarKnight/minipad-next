@@ -730,6 +730,8 @@ pub struct SyncOptions {
     pub confirm_deletes: bool,
     pub delete_limit: usize,
     pub delete_divisor: usize,
+    /// 页面历史(0.5.14):下载的版本盖掉本机的页面之前先留一份;设置里打开了才留
+    pub page_history: bool,
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -1293,7 +1295,7 @@ pub fn sync_once(
                         };
                         if first && mode == FirstSync::Remote && local_hash.is_some() {
                             local_trash(root, &path)?;
-                        } else if local_hash.is_some() {
+                        } else if options.page_history && local_hash.is_some() {
                             // 页面历史(0.5.14):网盘上的版本盖掉本机的页面之前,和平常保存一样先把本机的留一份
                             if let Some((book, name)) = page_of(&path) {
                                 crate::notes::keep_page_history(root, book, name, &current);

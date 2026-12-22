@@ -553,8 +553,17 @@ fn save_conflict_copy(
     Ok(Some((copy, current)))
 }
 
+/// 保存页面时,盖掉的内容怎么留
+#[derive(Clone, Copy)]
+pub struct Keep {
+    /// 文件在别处被改过时,把那边的版本另存成冲突副本
+    pub both: bool,
+    /// 页面历史(0.5.14):原来的内容留一份在 .history 里。设置里打开了才留,默认关闭
+    pub history: bool,
+}
+
 /// 保存页面,文件里已经是这些内容就不再写。`expected` 是前端上次从磁盘读到(或写进去)的内容:
-/// `keep_both` 时如果文件在别处被改过,先把那边的版本另存成冲突副本(返回它的名字和内容)再写。
+/// `keep.both` 时如果文件在别处被改过,先把那边的版本另存成冲突副本(返回它的名字和内容)再写。
 /// 文件不在了就没什么可留的,照常保存;读不出来就不知道里面是什么,不管是不是直接覆盖都先不保存。
 pub fn save_page(
     root: &Path,
@@ -562,11 +571,11 @@ pub fn save_page(
     name: &str,
     content: &str,
     expected: Option<&str>,
-    keep_both: bool,
+    keep: Keep,
     stamp: &str,
 ) -> Result<Option<(String, String)>, String> {
     let path = page_path(root, book, name)?;
-    let expected = expected.filter(|_| keep_both);
+    let expected = expected.filter(|_| keep.both);
     let current = match fs::read(&path) {
         Ok(bytes) => Some(bytes),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
@@ -587,8 +596,8 @@ pub fn save_page(
         )?,
         _ => None,
     };
-    // 页面历史(0.5.14):盖掉之前把原来的内容留一份,同一页十分钟内最多留一份
-    if let Some(old) = &current {
+    // 页面历史:盖掉之前把原来的内容留一份,同一页十分钟内最多留一份
+    if let Some(old) = current.as_ref().filter(|_| keep.history) {
         let _ = keep_history(&book_dir(root, book)?, name, old, false, SystemTime::now());
     }
     write_atomic(&path, content).map_err(|e| format!("保存「{name}」失败:{e}"))?;
@@ -2117,6 +2126,20 @@ mod tests {
         book.notes.iter().map(|n| n.name.as_str()).collect()
     }
 
+    // 保存时怎么留:留冲突副本 / 直接覆盖 / 直接覆盖但留历史版本
+    const BOTH: Keep = Keep {
+        both: true,
+        history: false,
+    };
+    const OVERWRITE: Keep = Keep {
+        both: false,
+        history: false,
+    };
+    const HISTORY: Keep = Keep {
+        both: false,
+        history: true,
+    };
+
     fn trash_entries(dir: &Path) -> Vec<String> {
         let mut v: Vec<String> = fs::read_dir(dir)
             .unwrap()
@@ -2128,9 +2151,26 @@ mod tests {
     }
 
     #[test]
+    fn saving_keeps_no_history_unless_it_is_turned_on() {
+        let root = temp_dir("history-off");
+        fs::write(note_path(&root, "页"), "第一版").unwrap();
+        save_page(&root, "", "页", "第二版", None, OVERWRITE, "s").unwrap();
+        save_page(&root, "", "页", "第三版", Some("第二版"), BOTH, "s").unwrap();
+        assert!(!root.join(HISTORY_DIR).exists());
+        // 开过又关掉:以前留下的还在,只是不再多留
+        save_page(&root, "", "页", "第四版", None, HISTORY, "s").unwrap();
+        save_page(&root, "", "页", "第五版", None, OVERWRITE, "s").unwrap();
+        let history = page_history(&root, "", "页").unwrap();
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0].preview, "第三版");
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
     fn saving_keeps_the_old_content_at_most_every_ten_minutes_and_twenty_versions() {
         let root = temp_dir("history");
-        let save = |content: &str| save_page(&root, "", "周报", content, None, false, "s").unwrap();
+        let save =
+            |content: &str| save_page(&root, "", "周报", content, None, HISTORY, "s").unwrap();
         fs::write(note_path(&root, "周报"), "第一版").unwrap();
         save("第二版");
         // 十分钟内又存了几次:不再留
@@ -2169,7 +2209,7 @@ mod tests {
     fn restoring_a_version_keeps_the_current_content_first() {
         let root = temp_dir("history-restore");
         fs::write(note_path(&root, "页"), "旧的").unwrap();
-        save_page(&root, "", "页", "新的", None, false, "s").unwrap();
+        save_page(&root, "", "页", "新的", None, HISTORY, "s").unwrap();
         let old = page_history(&root, "", "页").unwrap()[0].stamp.clone();
         // 刚留过一份(不到十分钟),恢复时还是把现在的「新的」留下来
         restore_history(&root, "", "页", &old).unwrap();
@@ -2197,7 +2237,7 @@ mod tests {
         let root = temp_dir("history-clock");
         // 新建的空页面第一次保存:空白的原内容不留
         fs::write(note_path(&root, "页"), " \n").unwrap();
-        save_page(&root, "", "页", "第一版", None, false, "s").unwrap();
+        save_page(&root, "", "页", "第一版", None, HISTORY, "s").unwrap();
         assert!(page_history(&root, "", "页").unwrap().is_empty());
         // 系统时间往回调了一天:上一份的时间在「现在」之后,不算刚留过;新的一份仍然排在最新
         let now = SystemTime::now();
@@ -2229,7 +2269,7 @@ mod tests {
         let root = temp_dir("history-follows");
         let count = |book: &str, name: &str| page_history(&root, book, name).unwrap().len();
         fs::write(note_path(&root, "页"), "旧的").unwrap();
-        save_page(&root, "", "页", "新的", None, false, "s").unwrap();
+        save_page(&root, "", "页", "新的", None, HISTORY, "s").unwrap();
         assert_eq!(count("", "页"), 1);
         // 改名:历史跟着走,原来的名字下面没有了;只改大小写也一样
         assert_eq!(rename_note(&root, "", "页", "改名后").unwrap(), "改名后");
@@ -2270,7 +2310,7 @@ mod tests {
         assert!(!root.join(TRASH_DIR).join(&work).exists());
         // 「默认」笔记本的页面:清空回收站也一起删
         fs::write(note_path(&root, "默认页"), "一").unwrap();
-        save_page(&root, "", "默认页", "二", None, false, "s").unwrap();
+        save_page(&root, "", "默认页", "二", None, HISTORY, "s").unwrap();
         move_to_trash(&root, "", "默认页").unwrap();
         assert!(root.join(TRASH_DIR).join(HISTORY_DIR).exists());
         assert_eq!(list_trash(&root).unwrap().len(), 1);
@@ -2278,7 +2318,7 @@ mod tests {
         assert!(!root.join(TRASH_DIR).join(HISTORY_DIR).exists());
         // 空页面直接删掉(不进回收站)时,历史也不留
         fs::write(note_path(&root, "空"), "写过的字").unwrap();
-        save_page(&root, "", "空", "", None, false, "s").unwrap();
+        save_page(&root, "", "空", "", None, HISTORY, "s").unwrap();
         assert_eq!(count("", "空"), 1);
         assert_eq!(delete_if_empty(&root, "", "空"), Ok(true));
         assert!(!history_dir(&root, "空").exists());
@@ -2618,7 +2658,7 @@ mod tests {
         let root = temp_dir("conflict");
         let stamp = "2026-10-12 18.30";
         let save =
-            |content: &str| save_page(&root, "", "周报", content, Some("原来的"), true, stamp);
+            |content: &str| save_page(&root, "", "周报", content, Some("原来的"), BOTH, stamp);
         // 没被别处改过:不留副本
         fs::write(note_path(&root, "周报"), "原来的").unwrap();
         assert_eq!(save("我改的").unwrap(), None);
@@ -2634,7 +2674,7 @@ mod tests {
                 "周报",
                 "我改的",
                 Some("第一行\n第二行"),
-                true,
+                BOTH,
                 stamp
             )
             .unwrap(),
@@ -2654,13 +2694,13 @@ mod tests {
         // 设置成直接覆盖:不留副本
         fs::write(note_path(&root, "周报"), "别处改的").unwrap();
         assert_eq!(
-            save_page(&root, "", "周报", "覆盖", Some("原来的"), false, stamp).unwrap(),
+            save_page(&root, "", "周报", "覆盖", Some("原来的"), OVERWRITE, stamp).unwrap(),
             None
         );
         assert_eq!(read_note(&root, "周报").unwrap(), "覆盖");
         // 文件在别处被删了:没什么可留的,照常保存
         assert_eq!(
-            save_page(&root, "", "没有这页", "新内容", Some("原来的"), true, stamp).unwrap(),
+            save_page(&root, "", "没有这页", "新内容", Some("原来的"), BOTH, stamp).unwrap(),
             None
         );
         assert_eq!(read_note(&root, "没有这页").unwrap(), "新内容");
@@ -2681,7 +2721,7 @@ mod tests {
             .unwrap();
         // 文件里已经是这些内容:不再写一遍,也不会因为 expected 不同而留冲突副本
         assert_eq!(
-            save_page(&root, "", "同样", "内容", Some("旧的"), true, "s").unwrap(),
+            save_page(&root, "", "同样", "内容", Some("旧的"), BOTH, "s").unwrap(),
             None
         );
         let modified = fs::metadata(&page).unwrap().modified().unwrap();
@@ -2690,9 +2730,12 @@ mod tests {
         // 读不出来(这里页面文件是个文件夹):不知道里面是什么,先不保存,错误里有页面名字。
         // 设置成直接覆盖、或者没有上次读到的内容时也一样,根本不去写(报的不是写入失败)
         fs::create_dir(note_path(&root, "坏的")).unwrap();
-        for (expected, keep_both) in [(Some("旧的"), true), (Some("旧的"), false), (None, true)]
-        {
-            let err = save_page(&root, "", "坏的", "新内容", expected, keep_both, "s").unwrap_err();
+        for (expected, keep) in [
+            (Some("旧的"), BOTH),
+            (Some("旧的"), OVERWRITE),
+            (None, BOTH),
+        ] {
+            let err = save_page(&root, "", "坏的", "新内容", expected, keep, "s").unwrap_err();
             assert!(err.contains("读不出「坏的」"), "{err}");
         }
         assert!(note_path(&root, "坏的").is_dir());

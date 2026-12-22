@@ -806,7 +806,6 @@ describe("notebooks", () => {
           ["pin", "固定标签"],
           ["move", "移到笔记本…"],
           ["mini-open", "在小窗中打开"],
-          ["history", "历史版本…"],
           ["delete", "删除页面"],
         ],
         "tab menu items",
@@ -5195,13 +5194,13 @@ describe("0.3.2: tab groups", () => {
   ui("groups: off by default, so the tab menu has no group items", { seed: books() }, async (h) => {
     const { p } = h;
     await p.click("#tabs .tab:nth-child(2)", { button: "right" });
-    assert.deepEqual(await menu(p), ["重命名", "固定标签", "移到笔记本…", "在小窗中打开", "历史版本…", "删除页面"]);
+    assert.deepEqual(await menu(p), ["重命名", "固定标签", "移到笔记本…", "在小窗中打开", "删除页面"]);
   });
 
   ui("groups: a tab goes into a new group, which gets a name and colour, folds, and is saved with the notebook", { seed: books({ tab_groups: true }) }, async (h) => {
     const { p } = h;
     await p.click("#tabs .tab:nth-child(2)", { button: "right" });
-    assert.deepEqual(await menu(p), ["重命名", "固定标签", "移到笔记本…", "添加到新分组", "在小窗中打开", "历史版本…", "删除页面"]);
+    assert.deepEqual(await menu(p), ["重命名", "固定标签", "移到笔记本…", "添加到新分组", "在小窗中打开", "删除页面"]);
     await p.click('#ctx button[data-act="group-new"]');
     assert.ok(await p.isVisible("#group-edit"), "the group settings open");
     assert.equal(await p.evaluate(() => document.activeElement.id), "ge-name");
@@ -5274,7 +5273,7 @@ describe("0.3.2: tab groups", () => {
     await p.click("#set-save");
     await until(() => strip(p), ["a", "b", "c", "d", "e"], "no groups shown");
     await p.click("#tabs .tab:nth-child(2)", { button: "right" });
-    assert.deepEqual(await menu(p), ["重命名", "固定标签", "移到笔记本…", "在小窗中打开", "历史版本…", "删除页面"]);
+    assert.deepEqual(await menu(p), ["重命名", "固定标签", "移到笔记本…", "在小窗中打开", "删除页面"]);
     await p.keyboard.press("Escape");
     await p.waitForTimeout(500);
     assert.equal((await stored(h)).groups.length, 1, "the group is still saved");
@@ -5633,7 +5632,86 @@ describe("0.3.10: trash, backup notes, import staging, quick switch, pinned tabs
     await until(() => p.isHidden("#trash"), true, "Esc closes the trash");
   });
 
-  ui("page history: saving keeps the old content; the tab menu lists versions, shows one, restores it after asking, and the content before the restore is kept too", { seed: seed({ "": { 首页: "第一版" } }) }, async (h) => {
+  ui("page history: off by default, nothing is kept and the tab menu has no entry; turned on in the settings, saves are kept; turned off again, the kept ones stay", { seed: seed({ "": { 首页: "第一版", 另一页: "x" } }) }, async (h) => {
+    const { p } = h;
+    const kept = async () => ((await h.stored()).history?.["\n首页"] || []).map((v) => v.content);
+    const type = async (text, want) => {
+      await p.click("#editor");
+      await p.keyboard.press("Control+End");
+      await p.keyboard.type(text);
+      await until(() => h.mockFile("", "首页"), want, "saved");
+    };
+    const inMenu = async () => {
+      await h.tabMenu("首页");
+      const n = await p.locator('#ctx button[data-act="history"]').count();
+      await p.keyboard.press("Escape");
+      return n;
+    };
+    const turn = async (on) => {
+      await p.click("#btn-settings");
+      await settingsPage(p, "data");
+      assert.equal(await p.isChecked("#set-page-history"), !on);
+      await p.setChecked("#set-page-history", on);
+      await p.click("#set-save");
+      await until(() => p.isHidden("#settings"), true, "settings saved");
+    };
+    await type("1", "第一版1");
+    assert.deepEqual(await kept(), []);
+    assert.equal(await inMenu(), 0);
+    await turn(true);
+    assert.equal(await inMenu(), 1);
+    await type("2", "第一版12");
+    assert.deepEqual(await kept(), ["第一版1"]);
+    await turn(false);
+    assert.equal(await inMenu(), 0);
+    await type("3", "第一版123");
+    assert.deepEqual(await kept(), ["第一版1"], "what was kept stays");
+  });
+
+  ui("page history: a version is shown against the current content, unchanged parts folded; the whole text is one click away", { seed: {
+    ...seed({ "": { 首页: `今天上午开会\n\n${Array.from({ length: 9 }, (_, i) => `第 ${i + 1} 段没有变`).join("\n\n")}\n\n新加的一段` } }),
+    settings: { ...SETTINGS, page_history: true },
+    history: { "\n首页": [
+      { stamp: "20261221-150000-02", saved: 1797000000, content: `今天上午开会\n\n${Array.from({ length: 9 }, (_, i) => `第 ${i + 1} 段没有变`).join("\n\n")}\n\n新加的一段` },
+      { stamp: "20261221-090500-01", saved: 1796990000, content: `今天下午开会\n\n${Array.from({ length: 9 }, (_, i) => `第 ${i + 1} 段没有变`).join("\n\n")}` },
+    ] },
+  } }, async (h) => {
+    const { p } = h;
+    await h.tabMenu("首页");
+    await p.click('#ctx button[data-act="history"]');
+    // 打开就显示最新那一版;每一行写着后来加了、删了多少字
+    const sums = () => p.$$eval("#history-list .pd-sum", (els) => els.map((e) => [...e.children].map((c) => c.textContent)));
+    await until(sums, [["和现在的内容一样"], ["后来加了 6 字", "后来删了 1 字"]], "each version says how much changed since");
+    assert.deepEqual(await p.$$eval("#history-list .trash-item", (els) => els.map((e) => e.classList.contains("active"))), [true, false]);
+    assert.equal(await p.textContent("#history-sum"), "和现在的内容一样");
+    await p.locator("#history-list .hi-body").nth(1).click();
+    const rows = () => p.$$eval("#history-diff > *", (els) => els.map((e) => [e.className.replace("pd-row pd-row-", ""), e.innerHTML]));
+    await until(rows, [
+      ["mod", '今天<del class="pd-del">下</del><ins class="pd-add">上</ins>午开会'],
+      ["same", ""],
+      ["same", "第 1 段没有变"],
+      ["pd-more", "⋯ 7 行没有变 ⋯"],
+      ["same", ""],
+      ["same", "第 9 段没有变"],
+      ["add", ""],
+      ["add", "新加的一段"],
+    ], "only what changed, with a little around it");
+    await p.click("#history-diff .pd-more");
+    assert.equal(await p.locator("#history-diff .pd-row").count(), 21, "the folded lines open");
+    // 全文:原样的旧内容;换一个版本时还是看全文
+    assert.ok(await p.isHidden("#history-preview"));
+    await p.click('#history-look [data-mode="text"]');
+    assert.ok(await p.isHidden("#history-diff"));
+    assert.match(await p.textContent("#history-preview"), /^今天下午开会\n/);
+    await p.locator("#history-list .hi-body").nth(0).click();
+    await until(async () => (await p.textContent("#history-preview")).slice(0, 6), "今天上午开会", "another version");
+    assert.ok(await p.isHidden("#history-diff"));
+    await p.click('#history-look [data-mode="diff"]');
+    assert.ok(await p.isVisible("#history-diff"));
+    assert.equal(await p.locator("#history-diff .pd-more").count(), 0, "an unchanged page is shown whole");
+  });
+
+  ui("page history: saving keeps the old content; the tab menu lists versions, shows one, restores it after asking, and the content before the restore is kept too", { seed: { ...seed({ "": { 首页: "第一版" } }), settings: { ...SETTINGS, page_history: true } } }, async (h) => {
     const { p } = h;
     await h.tabMenu("首页");
     await p.click('#ctx button[data-act="history"]');
@@ -5652,8 +5730,7 @@ describe("0.3.10: trash, backup notes, import staging, quick switch, pinned tabs
     await p.click('#ctx button[data-act="history"]');
     const rows = () => p.$$eval("#history-list .ti-preview", (els) => els.map((e) => e.textContent));
     await until(rows, ["第一版"], "the content before the edit is kept");
-    await p.click("#history-list .hi-body");
-    await until(() => p.textContent("#history-preview"), "第一版", "a tap shows the version");
+    await until(() => p.innerHTML("#history-diff"), '<div class="pd-row pd-row-mod">第一版<ins class="pd-add">,改过</ins></div>', "the newest version is shown right away");
     // 取消:什么都不动,窗口还开着
     await p.click('#history-list button[data-act="restore"]');
     await p.click("#dialog-cancel");
@@ -6182,8 +6259,8 @@ describe("0.4.0: small windows", () => {
     await until(() => mockCtl(p, "miniFocused"), ["甲"]);
     assert.equal(await h.activeTab(), "乙");
     await h.tabMenu("甲小窗");
-    assert.deepEqual(await p.$$eval("#ctx button", (bs) => bs.filter((b) => b.disabled).map((b) => b.dataset.act)), ["rename", "move", "history", "delete"],
-      "rename, move, history and delete wait until the page is back");
+    assert.deepEqual(await p.$$eval("#ctx button", (bs) => bs.filter((b) => b.disabled).map((b) => b.dataset.act)), ["rename", "move", "delete"],
+      "rename, move and delete wait until the page is back");
     await p.click('#ctx [data-act="mini-back"]');
     assert.deepEqual(await mockCtl(p, "miniRecalled"), ["甲"]);
     // 小窗里改过内容,然后放回主窗口
