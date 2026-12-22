@@ -5809,6 +5809,64 @@ describe("0.3.10: trash, backup notes, import staging, quick switch, pinned tabs
     await until(() => p.isHidden("#history"), true);
   });
 
+  ui("page history: the versions of a long page are typeset block by block, the blocks they share only once, and come out exactly as the editor typesets the whole page", async (h) => {
+    const samples = [
+      RICH_OLD,
+      RICH_NOW,
+      // 列表项里的代码块被顶格的一行结束了,后面顶格的 ``` 是新开的代码块,里面的「# 标题」不能切开
+      "- a\n  ```\n  code\nb\n\n```\nx\n\n# inside code\n```",
+      "- a\n\n- b\n\nafter\n\n# h\n\ntext",
+      "- a\n- b\n\n# h\n\n- c\n- d\n\npara",
+      "1. one\n2. two\n\nmid\n\n3. three\n4. four\n\n# x",
+      "intro\n\n```bash\n# comment\n\n# another\n```\n\n# real\n\nend",
+      "a\n\n~~~\n\n# not\n~~~\n\nb",
+      "- step\n  ```bash\n  npm ci\n\n  # x\n  ```\n\n# h\n\np",
+      "- ```js\n  code\n\n  more\n  ```\n\nafter\n\n# h",
+      "> a\n\n> b\n\nc\n\n> [!fold]+ 标题\n> 内容\n\nd",
+      "| a | b |\n| --- | --- |\n| 1 | 2 |\n\npara\n\n| c |\n| --- |\n| 3 |",
+      "a\n\n<br />\n\n<br />\n\nb\n\n# h",
+      "<span style=\"color: #e53935\">红</span>字\n\n第二段\n\n<span style=\"background-color: #ffeb3b\">黄</span>",
+      "- [ ] a\n- [x] b\n\n## h\n\n- [ ] c",
+      "line one  \nline two\n\nline three\\\nline four\n\n# h",
+      "```js 标题\nconst a = 1;\n```\n\n文字\n\n```\nplain\n```",
+      "a\n\n---\n\nb\n\n***\n\nc\n\n* * *\n\nd",
+      "Title\n=====\n\npara\n\nSub\n---\n\nmore",
+      "para\n\n    code line\n\n    more code\n\nafter",
+      "- a\n  - b\n\n    para in b\n\n  - c\n\nout\n\n- d",
+      "![图](assets/a.png)\n\n[官网](https://example.com) 和 [[页面链接]]\n\nC:\\Users\\me\\a.txt\n\nname@example.com",
+      "a\r\n\r\n# h\r\n\r\n- x\r\n- y\r\n\r\nb\r\n",
+      "\n\n\n# h\n\ntext\n\n\n\n",
+      "　\n\n# h\n\n　　段落",
+      "<div>\nhello\n</div>\n\npara\n\n<details>\n<summary>s</summary>\n\nbody\n\n</details>\n\nend",
+      "para\n# h\ntext\n\n## h2\nmore",
+      "*强调*开头\n\n**粗体**开头\n\n+加号开头\n\n1.5 不是列表\n\n2026. 年",
+      "~~删除~~ https://example.com\n\n下一段 www.example.com",
+      "a\n\n<!-- x\n\n# y\n-->\n\nb",
+      "[a][x]\n\n# h\n\n[x]: https://example.com",
+      "text[^1]\n\n# h\n\n[^1]: note",
+      "<span style=\"color: red\">\n\npara1\n\npara2\n\n</span>\n\nafter",
+      "a\n\n```\n# inside\n\n# still inside",
+      "````\n```\n# in\n\n# in\n````\n\n# out",
+      "$$\na\n\n# b\n$$"
+    ];
+    const out = await h.p.evaluate(async (samples) => {
+      const { parse } = await import("./js/editor.js");
+      const { blockParser, splitBlocks } = await import("./js/pagediff.js");
+      const differ = samples.filter((md) => !blockParser(parse)(md).eq(parse(md)));
+      // 一样的块只排一次:第二个版本只改了一段,只排那一段
+      let calls = 0;
+      const typeset = blockParser((md) => (calls++, parse(md)));
+      const page = Array.from({ length: 40 }, (_, i) => `## 第 ${i} 节\n\n第 ${i} 节的内容\n\n- 待办 ${i}\n- 完成`).join("\n\n");
+      const whole = typeset(page).eq(parse(page));
+      const first = calls;
+      const edited = page.replace("第 7 节的内容", "第 7 节改过的内容");
+      const same = typeset(edited).eq(parse(edited));
+      return { differ, blocks: splitBlocks(page).length, first, second: calls - first, whole, same };
+    }, samples);
+    assert.deepEqual(out.differ, [], "typeset block by block, the same as the whole page");
+    assert.deepEqual(out, { differ: [], blocks: 80, first: 80, second: 1, whole: true, same: true });
+  });
+
   ui("trash: a notebook comes back with its pages; from the settings the trash opens on top and Esc returns there; empty it all", { seed: seed({ "": { 首页: "hello" }, 旧的: { a: "1", b: "2" }, 工作: { 周报: "本周" } }) }, async (h) => {
     const { p } = h;
     await h.bookMenu("旧的");

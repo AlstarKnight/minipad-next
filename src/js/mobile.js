@@ -10,7 +10,7 @@ import { makeSharedColorTools, setColorLibrarySaver, refreshSharedColors } from 
 import { ask, askText, closeDialog, closeMenu, dialogOpen, openMenu, toast } from "./ui.js";
 import { setPageLinkHost, pageNamesChanged, applyPageLinkSettings, linkIndex, linkPosition } from "./pagelinkview.js";
 import { resolveTarget, retarget, fileName, backlinks } from "./pagelinks.js";
-import { pageDiff, diffSummary, docPreview } from "./pagediff.js";
+import { pageDiff, diffSummary, docPreview, blockParser } from "./pagediff.js";
 import { showRich, closeRich } from "./richview.js";
 import { nameScore, termsOf } from "./match.js";
 import { BOOK_ICONS, bookIcon, iconColor } from "./bookicons.js";
@@ -1210,6 +1210,7 @@ const historySheet = el("mobile-history");
 let historyList = [];
 let historyPage = null;
 let historyNow = null; // 这一页现在的内容(编辑器的文档)
+let parseHistory = parse; // 这次打开用的排版:各版本一样的块只排一次(0.5.16,见 pagediff.js 的 blockParser)
 let historyLooking = null; // 正在看的版本:{ text: 全文, diff: 和现在的差别 },都是 showRich 要的样子
 let historyMode = "diff"; // 怎么看一个版本:diff 和现在比 / text 全文;这次运行里记着
 function showHistorySheet(open) {
@@ -1227,7 +1228,8 @@ async function showHistory(book, name) {
   try {
     await flush();
     historyList = await invoke("mobile_page_history", { book, name });
-    if (historyList.length) historyNow = parse((await invoke("mobile_read_note", { book, name })).content);
+    parseHistory = blockParser(parse);
+    if (historyList.length) historyNow = parseHistory((await invoke("mobile_read_note", { book, name })).content);
   } catch (error) {
     toast("没能读出历史版本:" + error, 5000);
     return;
@@ -1265,7 +1267,7 @@ async function showHistory(book, name) {
   showHistorySheet(true);
   void countHistory();
 }
-const historyDoc = async (page, entry) => parse(await invoke("mobile_read_history", { book: page.book, name: page.name, stamp: entry.stamp }));
+const historyDoc = async (page, entry) => parseHistory(await invoke("mobile_read_history", { book: page.book, name: page.name, stamp: entry.stamp }));
 // 每一行写上后来加了、删了多少字:各版本的开头常常一样,光看开头分不出改了什么。开头那段也换成不带 Markdown 符号的文字。一个个读,关掉或换了页就停
 async function countHistory() {
   const page = historyPage;

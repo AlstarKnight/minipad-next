@@ -998,6 +998,27 @@ mod tests {
         // 同步删掉的页面,历史也跟着进了回收站
         assert!(!first.join(".history/笔记").exists());
         assert!(first.join(".trash/.history").is_dir());
+        // 别的设备删掉了整个笔记本:这边的页面删掉以后,空下来的笔记本也进回收站
+        fs::create_dir_all(second.join("工作")).unwrap();
+        fs::write(second.join("工作/周报.md"), "本周").unwrap();
+        syncer::sync_once(&c, &second, &journal_b, &approved, || Ok(())).unwrap();
+        syncer::sync_once(&c, &first, &journal_a, &approved, || Ok(())).unwrap();
+        assert!(first.join("工作/周报.md").exists());
+        fs::remove_dir_all(second.join("工作")).unwrap();
+        syncer::sync_once(&c, &second, &journal_b, &approved, || Ok(())).unwrap();
+        let emptied = syncer::sync_once(&c, &first, &journal_a, &approved, || Ok(())).unwrap();
+        assert!(emptied.changed.contains(&"工作/".to_string()));
+        assert!(!first.join("工作").exists());
+        // 在应用外面删掉的页面留下了历史版本:别的设备同步来一个同名的新页面,不接手那些历史(0.5.16)
+        fs::create_dir_all(first.join(".history/计划")).unwrap();
+        fs::write(first.join(".history/计划/20200101-000000-01.md"), "旧页面").unwrap();
+        fs::write(second.join("计划.md"), "新页面").unwrap();
+        syncer::sync_once(&c, &second, &journal_b, &approved, || Ok(())).unwrap();
+        syncer::sync_once(&c, &first, &journal_a, &approved, || Ok(())).unwrap();
+        assert_eq!(fs::read_to_string(first.join("计划.md")).unwrap(), "新页面");
+        assert!(crate::notes::page_history(&first, "", "计划")
+            .unwrap()
+            .is_empty());
         for path in [first, second, records] {
             fs::remove_dir_all(path).unwrap();
         }

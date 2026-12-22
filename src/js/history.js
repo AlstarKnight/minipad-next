@@ -10,10 +10,11 @@ import { flushAll, saveMeta } from "./save.js";
 import { mutate, applyDisk, readNotes } from "./sync.js";
 import { goTo } from "./tabs.js";
 import { parse } from "./editor.js";
-import { pageDiff, diffSummary, docPreview } from "./pagediff.js";
+import { pageDiff, diffSummary, docPreview, blockParser } from "./pagediff.js";
 import { showRich, closeRich } from "./richview.js";
 
 let page = null; // { book, name }
+let parseVersion = parse; // 这次打开用的排版:各版本一样的块只排一次(0.5.16,见 pagediff.js 的 blockParser)
 let now = null; // 这一页现在的内容(编辑器的文档)
 let looking = null; // 正在看的版本:{ text: 全文, diff: 和现在的差别 },都是 showRich 要的样子
 let items = [];
@@ -30,7 +31,8 @@ function when(secs) {
 export async function openHistory(n) {
   await flushAll();
   page = { book: book().name, name: n.name };
-  now = parse(n.disk);
+  parseVersion = blockParser(parse);
+  now = parseVersion(n.disk);
   $("#history-title").textContent = `「${n.name}」的历史版本`;
   $("#history-look").hidden = true;
   showError("");
@@ -47,7 +49,7 @@ export async function openHistory(n) {
   await countChanges();
 }
 
-const versionDoc = async (h) => parse(await api.invoke("read_history", { ...page, stamp: h.stamp }));
+const versionDoc = async (h) => parseVersion(await api.invoke("read_history", { ...page, stamp: h.stamp }));
 const rowOf = (h) => $("#history-list").children[items.indexOf(h)];
 
 // 每一行写上后来加了、删了多少字:各版本的开头常常一样,光看开头分不出改了什么。开头那段也换成不带 Markdown 符号的文字。一个个读,窗口关了或换了页就停

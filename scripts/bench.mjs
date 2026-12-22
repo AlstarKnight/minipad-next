@@ -1,5 +1,6 @@
 // 页面很多时的性能基准(0.4.5):浏览器预览(模拟后端)里放一个 5000 页的笔记本,
-// 测电脑版三种布局和手机版的常用操作,打印一张表。0.5.3 加了一页很长的页面:换过去和打字要多久。
+// 测电脑版三种布局和手机版的常用操作,打印一张表。0.5.3 加了一页很长的页面:换过去和打字要多久;
+// 0.5.16 给这一页加了 20 个历史版本:打开历史版本到每个版本都写上改了多少字要多久。
 //   npm run bench               只看数字
 //   npm run bench -- --check    有一项超过上限就失败(CI 里跑;表格同时写进这次运行的摘要页)
 // 上限留了余量,机器忽快忽慢不会误报;退回到「换页整排重画」那种量级一定会被抓到。
@@ -45,6 +46,8 @@ const BIG = [
   ["open", "换到这一页(含路径检查)", 3000],
   ["typing", "打字(每个键,到画出来)", 40],
   ["codeTyping", "在代码块里打字(每个键)", 50],
+  // 0.5.16:上限卡在优化前后之间(优化前每个版本整篇重排,约 7 秒)
+  ["history", "历史版本:20 个版本都写上改了多少字", 3000],
 ];
 const MOBILE = [
   ["startup", "启动到能编辑", 2000],
@@ -193,9 +196,9 @@ async function desktop(browser, base, settings) {
 }
 
 // 很长的一页:每节一个标题、一段带页面链接和本地路径的话、一个列表,每 8 节一个 20 行的代码块
-function bigText() {
+function bigText(sections = 600) {
   const out = ["# 大页面"];
-  for (let s = 0; s < 600; s++) {
+  for (let s = 0; s < sections; s++) {
     out.push(`## 第 ${s} 节`, "", LINE.repeat(3) + ` 见 [[${pageName(s + 1)}]] 和 C:\\Users\\me\\doc${s}.txt`, "", `- 待办 ${s}`, "- [ ] 任务", "- [x] **完成** 的 *事情*", "");
     if (s % 8 === 0) out.push("```js", ...Array.from({ length: 20 }, (_, i) => `const x${i} = foo(${i}, "str") + bar; // 注释`), "```", "");
     if (s % 15 === 0) out.push("| a | b |", "| --- | --- |", "| 1 | 2 |", "");
@@ -203,12 +206,21 @@ function bigText() {
   return out.join("\n");
 }
 
+// 这一页留下的 20 个历史版本(新的在前):越早的版本少写了几节,还有几处后来改过的地方
+function bigHistory() {
+  return Array.from({ length: 20 }, (_, k) => {
+    let content = bigText(600 - (k + 1) * 3);
+    for (let j = 0; j <= k; j++) content = content.replace(`- 待办 ${j * 29}\n`, `- 待办 ${j * 29} 还没开始\n`);
+    return { stamp: `20261220-${String(235900 - k * 100).padStart(6, "0")}-01`, saved: 1796900000 - k * 3600, content };
+  });
+}
+
 async function bigPage(browser, base) {
   const ctx = await browser.newContext({ viewport: { width: 900, height: 700 } });
-  await ctx.addInitScript(([files]) => {
-    window.__mockControl = { books: { "": { files } }, book: "" };
-    localStorage.setItem("minipad-next-demo", JSON.stringify({ settings: { ui_style: "starry" } }));
-  }, [{ 一页短的: "# 一页短的", 大页面: bigText() }]);
+  await ctx.addInitScript(([files, history]) => {
+    window.__mockControl = { books: { "": { files } }, book: "", history };
+    localStorage.setItem("minipad-next-demo", JSON.stringify({ settings: { ui_style: "starry", page_history: true } }));
+  }, [{ 一页短的: "# 一页短的", 大页面: bigText() }, { "\n大页面": bigHistory() }]);
   await ctx.addInitScript(helpers);
   const page = await ctx.newPage();
   const errors = [];
@@ -221,6 +233,11 @@ async function bigPage(browser, base) {
     // 换过去,等到每个本地路径都检查完(模拟后端里这些路径都不存在,检查完是灰的)
     out.open = await page.evaluate(() => __bench.time(() => __bench.key("Tab", { ctrlKey: true }),
       () => __bench.title() === "大页面" && document.querySelectorAll("#editor .local-file-path.missing").length === 600));
+    // 打开历史版本,等到每个版本都写上了后来加了、删了多少字
+    await page.locator("#tabs .tab", { hasText: "大页面" }).click({ button: "right" });
+    out.history = await page.evaluate(() => __bench.time(() => document.querySelector('#ctx button[data-act="history"]').click(),
+      () => document.querySelectorAll("#history-list .pd-sum:not(:empty)").length === 20));
+    await page.click("#history-close");
     // 按键时记下时间,画出下一帧时算一次(真的按键,包括浏览器自己往编辑区里插字)
     await page.evaluate(() => {
       window.__keys = [];

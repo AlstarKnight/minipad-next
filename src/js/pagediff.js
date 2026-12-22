@@ -73,18 +73,26 @@ function walkBack(a, b, trace) {
 
 const words = (text) => text.match(/[A-Za-z0-9_]+|\n|[^\S\n]+|[^]/gu) || [];
 
+// 一段字里每个词一共几个字。配对时一段要和后面好几段比,数过的留着不再重数(0.5.16);每次 pageDiff 开始时清空
+let counted = new Map();
+function wordCount(text) {
+  let count = counted.get(text);
+  if (!count) {
+    count = new Map();
+    for (const w of words(text)) count.set(w, (count.get(w) || 0) + w.length);
+    counted.set(text, count);
+  }
+  return count;
+}
+
 /** 两段字像不像:一样的字占多少(0~1),不看先后。很长的只看开头 */
 function likeness(a, b) {
   a = a.slice(0, 2000);
   b = b.slice(0, 2000);
   if (!a.trim() || !b.trim()) return 0;
-  const count = new Map();
-  for (const w of words(a)) count.set(w, (count.get(w) || 0) + w.length);
+  const inA = wordCount(a);
   let same = 0;
-  for (const w of words(b)) {
-    const left = count.get(w) || 0;
-    if (left > 0) { same += w.length; count.set(w, left - w.length); }
-  }
+  for (const [w, n] of wordCount(b)) same += Math.min(n, inA.get(w) || 0);
   return (2 * same) / (a.length + b.length);
 }
 
@@ -157,6 +165,7 @@ const look = (node) => JSON.stringify(Object.entries(node.attrs).filter(([k]) =>
  * hide 没变、先折起来的一块(同一段的 run 一样),more 折起来的一段的开头,title 折叠块的标题 { from: 旧标题, to: 新标题 };
  * added、removed 是后来加了、删了多少字(空格换行不算),formatted 是有没有只改了格式的地方 */
 export function pageDiff(from, to) {
+  counted = new Map();
   // 每一块换成一个号,内容一样的号就一样,比起来快
   const ids = new Map();
   const known = new WeakMap();
@@ -331,6 +340,72 @@ export function pageDiff(from, to) {
   const blocks = (doc) => (doc.childCount === 1 && doc.firstChild.isTextblock && !doc.firstChild.content.size ? [] : children(doc));
   const out = mergeBlocks(blocks(from), blocks(to), list(), "段");
   return { doc: to.type.create(to.attrs, out.nodes), marks: out.marks, added, removed, formatted: out.marks.some((m) => m.op === "fmt"), same: false };
+}
+
+// ---------- 很长的页面的各个版本(0.5.16):一样的块只排一次 ----------
+// 看历史版本要把每个版本排一遍版(Markdown → 编辑器的文档),十几万字的页面一个版本要几百毫秒,20 个版本就是好几秒。
+// 各个版本和现在的内容大部分一样:按「空一行以后顶格写的一块」切开,一样的块直接用排好的。
+// 分开排和整篇排出来一样(测试里拿编辑器逐个比过);分开排可能不一样的写法(引用式链接和脚注的定义、
+// 能跨过空行的 HTML、单独一行的 <span> 颜色、缩进的代码块分不清在不在列表里)整篇一起排
+const BLANK = /^[ \t]*\r?$/;
+// 空一行再写下一项还是同一个列表,不能从这里切
+const LIST_ITEM = /^(?:[-+*]|\d{1,9}[.)])(?:[ \t]|\r?$)/;
+const FENCE = /^( {0,3})(`{3,}|~{3,})(.*)$/;
+const FENCE_END = /^ {0,3}(`{3,}|~{3,})[ \t]*\r?$/;
+const DEFINITION = /^[ \t>*+\-\d.)]*\[[^\]\n]+\]:/;
+const HTML_BLOCK = /^ {0,3}(?:<(?:script|pre|style|textarea)(?:[\s>]|\r?$)|<!--|<\?|<![A-Za-z]|<!\[CDATA\[|<\/?span(?:\s[^>]*)?>[ \t]*\r?$)/i;
+
+/** 把 Markdown 切成能分开排版的几块(拼起来就是原文);有分开排可能不一样的写法时返回 null */
+export function splitBlocks(md) {
+  const out = [];
+  let start = 0;
+  let at = 0;
+  let blank = true;
+  let fence = null; // 在代码块里:{ ch 围栏的字符, len 几个, indent 缩进 }
+  for (const line of md.split("\n")) {
+    const here = at;
+    at += line.length + 1;
+    if (fence) {
+      const end = FENCE_END.exec(line);
+      if (end && end[1][0] === fence.ch && end[1].length >= fence.len) fence = null;
+      // 缩进的围栏可能在列表项里,缩进比它少的一行可能已经出了列表项(代码块也就完了):分不清,整篇排
+      else if (fence.indent && !BLANK.test(line) && /^ */.exec(line)[0].length < fence.indent) return null;
+      blank = false;
+      continue;
+    }
+    if (BLANK.test(line)) {
+      blank = true;
+      continue;
+    }
+    if (DEFINITION.test(line) || HTML_BLOCK.test(line)) return null;
+    if (blank && here > start && /^[^ \t]/.test(line) && !LIST_ITEM.test(line)) {
+      out.push(md.slice(start, here));
+      start = here;
+    }
+    const f = FENCE.exec(line);
+    if (f && !(f[2][0] === "`" && f[3].includes("`"))) fence = { ch: f[2][0], len: f[2].length, indent: f[1].length };
+    blank = false;
+  }
+  out.push(md.slice(start));
+  return out;
+}
+
+/** 给同一页的几个版本用的排版:parse 是编辑器的(Markdown → 文档),一样的块只排一次。打开一次历史版本用一个 */
+export function blockParser(parse) {
+  const done = new Map();
+  return (md) => {
+    const parts = splitBlocks(md);
+    if (!parts || parts.length < 2) return parse(md);
+    let doc = null;
+    const nodes = [];
+    for (const part of parts) {
+      if (/^[ \t\r\n]*$/.test(part)) continue; // 开头的空行
+      doc = done.get(part);
+      if (!doc) done.set(part, (doc = parse(part)));
+      doc.forEach((node) => nodes.push(node));
+    }
+    return doc.type.create(doc.attrs, nodes);
+  };
 }
 
 /** 版本列表里的一小段开头:只要文字,不带 Markdown 的符号 */

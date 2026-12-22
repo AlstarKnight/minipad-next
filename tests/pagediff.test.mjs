@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Schema } from "prosemirror-model";
-import { pageDiff, docPreview } from "../src/js/pagediff.js";
+import { pageDiff, docPreview, splitBlocks } from "../src/js/pagediff.js";
 
 // 和编辑器里名字一样的几种块,够比较用
 const block = { group: "block" };
@@ -167,4 +167,27 @@ test("two long pages with nothing in common still compare quickly", () => {
   assert.ok(d.added > 0 && d.removed > 0);
   assert.ok(pageDiff(doc("甲乙丙丁".repeat(5000)), doc("子丑寅卯".repeat(5000))).removed > 0);
   assert.ok(Date.now() - started < 5000, `took ${Date.now() - started} ms`);
+});
+
+test("a long page is cut into blocks that can be typeset on their own; whatever could come out different keeps the page whole", () => {
+  const md = "# 标题\n\n第一段\n第一段第二行\n\n- 一\n\n- 二\n\n```bash\n# 注释\n\n# 还是代码\n```\n\n> 引用\n\n| a |\n| - |\n| 1 |\n";
+  const parts = splitBlocks(md);
+  assert.equal(parts.join(""), md);
+  // 空一行以后顶格写的一块是一段;列表项不从这里切(空一行再写一项可能还是上面那个列表),代码块里的「# 注释」也不算
+  assert.deepEqual(parts.map((part) => part.split("\n")[0]), ["# 标题", "第一段", "```bash", "> 引用", "| a |"]);
+  assert.deepEqual(splitBlocks("一\r\n\r\n二\r\n"), ["一\r\n\r\n", "二\r\n"]);
+  // 没关上的代码块后面都是代码
+  assert.deepEqual(splitBlocks("a\n\n```\n# 里面\n\n# 还在里面"), ["a\n\n", "```\n# 里面\n\n# 还在里面"]);
+  // 列表项里收好的代码块照常切;行首是颜色的字也照常切
+  assert.equal(splitBlocks("- 一步\n  ```\n  代码\n\n  # 注释\n  ```\n\n下一段").length, 2);
+  assert.equal(splitBlocks('<span style="color: red">红</span>字\n\n下一段').length, 2);
+  // 分开排可能不一样的,整篇一起排
+  for (const whole of [
+    "[文字][x]\n\n# 标题\n\n[x]: https://example.com",
+    "正文[^1]\n\n[^1]: 脚注",
+    "a\n\n<!-- 注释\n\n# 标题\n-->\n\nb",
+    "a\n\n<pre>\n\n# 标题\n</pre>",
+    '<span style="color: red">\n\n一段\n\n</span>',
+    "- 一步\n  ```\n  代码\n\n# 标题\n  ```",
+  ]) assert.equal(splitBlocks(whole), null, whole);
 });

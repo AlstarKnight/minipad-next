@@ -1021,6 +1021,26 @@ fn finish_upload(
     }
 }
 
+/// 别的设备删掉了整个笔记本:这边的页面按同步删完以后,笔记本里一页都没有了才把文件夹移进回收站,返回移了没有。
+/// 看里面还有没有页面和移走要在同一把写锁里(0.5.16):不然刚看完正好在这个笔记本里新建一页,新页面会跟着进回收站
+fn trash_emptied_book(root: &Path, book: &str) -> Result<bool, String> {
+    let _lock = WRITE_LOCK.lock().map_err(|e| e.to_string())?;
+    let dir = root.join(book);
+    if !dir.is_dir()
+        || fs::read_dir(&dir).map_err(|e| e.to_string())?.any(|entry| {
+            entry.is_ok_and(|e| {
+                e.file_type().is_ok_and(|t| {
+                    t.is_file() && e.path().extension().is_some_and(|ext| ext == "md")
+                })
+            })
+        })
+    {
+        return Ok(false);
+    }
+    crate::notes::delete_book(root, book)?;
+    Ok(true)
+}
+
 /// WebDAV 在后台线程调用，所有远程冲突用条件请求保护，所有本地修改用写锁和扫描后复查保护。
 pub fn sync_once(
     client: &WebdavClient,
@@ -1318,6 +1338,11 @@ pub fn sync_once(
                             if let Some((book, name)) = page_of(&path) {
                                 crate::notes::keep_page_history(root, book, name, &current);
                             }
+                        } else if local_hash.is_none() && prior.is_none() {
+                            // 这台设备上从没有过的页面:同名的历史版本是在应用外面删掉的旧页面留下的,不接手(0.5.16)
+                            if let Some((book, name)) = page_of(&path) {
+                                crate::notes::drop_page_history(root, book, name);
+                            }
                         }
                         crate::notes::write_atomic_bytes(&root.join(&path), &bytes)?;
                         record_for(
@@ -1392,20 +1417,9 @@ pub fn sync_once(
             {
                 continue;
             }
-            let dir = root.join(&book);
-            if !dir.is_dir()
-                || fs::read_dir(&dir).map_err(|e| e.to_string())?.any(|entry| {
-                    entry.is_ok_and(|e| {
-                        e.file_type().is_ok_and(|t| {
-                            t.is_file() && e.path().extension().is_some_and(|ext| ext == "md")
-                        })
-                    })
-                })
-            {
-                continue;
+            if trash_emptied_book(root, &book)? {
+                report.changed.push(format!("{book}/"));
             }
-            crate::notes::delete_book(root, &book)?;
-            report.changed.push(format!("{book}/"));
         }
     }
     if first {
@@ -1589,6 +1603,35 @@ mod tests {
         assert!(check_local(&root, "test.md", Some(&original))
             .unwrap_err()
             .contains("在扫描后被修改"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn emptied_notebook_waits_for_a_page_being_created_in_it() {
+        let root = crate::notes::temp_dir("webdav-emptied-book");
+        let dir = root.join("工作");
+        fs::create_dir_all(&dir).unwrap();
+        // 新建页面拿着写锁的时候同步来清这个空笔记本:要等新建完再看,看到新页面就不清
+        let creating = WRITE_LOCK.lock().unwrap();
+        let cleanup = {
+            let root = root.clone();
+            std::thread::spawn(move || trash_emptied_book(&root, "工作"))
+        };
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        let waited = !cleanup.is_finished();
+        let created = crate::notes::create_note(&dir, "新页面");
+        // 先放开写锁再判断:判断失败时不把写锁弄坏,别的测试照常跑
+        drop(creating);
+        assert!(waited, "清理没等写锁");
+        assert_eq!(created, Ok("新页面".into()));
+        assert_eq!(cleanup.join().unwrap(), Ok(false));
+        assert!(dir.join("新页面.md").exists());
+        assert!(crate::notes::list_trash(&root).unwrap().is_empty());
+        // 真的一页都没有了才移进回收站
+        fs::remove_file(dir.join("新页面.md")).unwrap();
+        assert_eq!(trash_emptied_book(&root, "工作"), Ok(true));
+        assert!(!dir.exists());
+        assert_eq!(crate::notes::list_trash(&root).unwrap().len(), 1);
         fs::remove_dir_all(root).unwrap();
     }
 
