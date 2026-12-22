@@ -1,7 +1,7 @@
 // ---------- 历史版本(0.5.14):保存时自动留下的旧内容,可以看,也可以恢复 ----------
 // 存在笔记本文件夹的 .history 里(同一页十分钟内最多一份,最多 20 份,不同步也不备份),见 notes.rs 的 keep_history。
 // 默认关闭,设置 → 数据 里打开以后标签的右键菜单里才有。每个版本写着后来加了、删了多少字;
-// 点一个在下面看它和现在的内容差在哪(也能看全文),再点「恢复」。恢复前现在的内容也先留一份
+// 点一个在下面看它和现在的内容差在哪(也能看全文),样子和编辑器里一样(见 richview.js),再点「恢复」。恢复前现在的内容也先留一份
 import { api } from "./api.js";
 import { $ } from "./dom.js";
 import { state, book } from "./state.js";
@@ -9,10 +9,13 @@ import { toast, ask, focusEditor } from "./ui.js";
 import { flushAll, saveMeta } from "./save.js";
 import { mutate, applyDisk, readNotes } from "./sync.js";
 import { goTo } from "./tabs.js";
-import { pageDiff, diffSummary, renderDiff } from "./pagediff.js";
+import { parse } from "./editor.js";
+import { pageDiff, diffSummary, docPreview } from "./pagediff.js";
+import { showRich, closeRich } from "./richview.js";
 
 let page = null; // { book, name }
-let now = ""; // 这一页现在的内容
+let now = null; // 这一页现在的内容(编辑器的文档)
+let looking = null; // 正在看的版本:{ text: 全文, diff: 和现在的差别 },都是 showRich 要的样子
 let items = [];
 let mode = "diff"; // 怎么看一个版本:diff 和现在比 / text 全文;这次运行里记着
 let busy = false;
@@ -27,7 +30,7 @@ function when(secs) {
 export async function openHistory(n) {
   await flushAll();
   page = { book: book().name, name: n.name };
-  now = n.disk;
+  now = parse(n.disk);
   $("#history-title").textContent = `「${n.name}」的历史版本`;
   $("#history-look").hidden = true;
   showError("");
@@ -44,16 +47,18 @@ export async function openHistory(n) {
   await countChanges();
 }
 
-const versionText = (h) => api.invoke("read_history", { ...page, stamp: h.stamp });
+const versionDoc = async (h) => parse(await api.invoke("read_history", { ...page, stamp: h.stamp }));
 const rowOf = (h) => $("#history-list").children[items.indexOf(h)];
 
-// 每一行写上后来加了、删了多少字:各版本的开头常常一样,光看开头分不出改了什么。一个个读,窗口关了或换了页就停
+// 每一行写上后来加了、删了多少字:各版本的开头常常一样,光看开头分不出改了什么。开头那段也换成不带 Markdown 符号的文字。一个个读,窗口关了或换了页就停
 async function countChanges() {
   const mine = page;
   for (const h of items) {
-    const text = await versionText(h).catch(() => null);
+    const old = await versionDoc(h).catch(() => null);
     if (page !== mine || $("#history").hidden) return;
-    if (text !== null) rowOf(h).querySelector(".pd-sum").replaceChildren(...diffSummary(pageDiff(text, now)));
+    if (!old) continue;
+    rowOf(h).querySelector(".ti-preview").textContent = docPreview(old);
+    rowOf(h).querySelector(".pd-sum").replaceChildren(...diffSummary(pageDiff(old, now)));
   }
 }
 
@@ -62,6 +67,7 @@ export function closeHistory() {
   if ($("#history").hidden) return false;
   if (busy) return true;
   $("#history").hidden = true;
+  closeRich();
   focusEditor();
   return true;
 }
@@ -102,15 +108,12 @@ async function look(h) {
   const row = rowOf(h);
   for (const r of $("#history-list").children) r.classList.toggle("active", r === row);
   try {
-    const text = await versionText(h);
+    const doc = await versionDoc(h);
     if (!row.isConnected || !row.classList.contains("active")) return; // 读的时候又点了别的版本,或者换了页
-    const diff = pageDiff(text, now);
-    $("#history-sum").replaceChildren(...diffSummary(diff));
-    renderDiff($("#history-diff"), diff);
-    $("#history-preview").textContent = text || "(空白页)";
-    $("#history-preview").scrollTop = 0;
-    showMode();
+    looking = { text: { doc }, diff: pageDiff(doc, now) };
+    $("#history-sum").replaceChildren(...diffSummary(looking.diff));
     $("#history-look").hidden = false;
+    showMode();
   } catch (e) {
     showError(String(e));
   }
@@ -118,9 +121,8 @@ async function look(h) {
 
 function showMode() {
   for (const b of $("#history-look").querySelectorAll("[data-mode]")) b.setAttribute("aria-pressed", String(b.dataset.mode === mode));
-  $("#history-diff").hidden = mode !== "diff";
   $("#history-sum").hidden = mode !== "diff";
-  $("#history-preview").hidden = mode !== "text";
+  showRich($("#history-view"), looking[mode], page.book);
 }
 
 async function restoreVersion(h) {

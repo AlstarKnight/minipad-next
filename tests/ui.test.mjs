@@ -57,6 +57,10 @@ const SETTINGS = {
   backup_dir: "",
 };
 
+// 历史版本按编辑器的样子显示:各种块都有一点,新旧两版
+const RICH_OLD = "# 周会\n\n今天**下午三点**开会,见 [[另一页]] 和[官网](https://example.com)。\n\n1. 确认预算\n2. 联系供应商\n3. 整理合同\n\n- [ ] 发通知\n\n```js 启动\nconst port = 3000;\n```\n\n| 人 | 时间 |\n| --- | --- |\n| 小李 | 周二 |\n\n> [!fold]- 备注\n>\n> 里面的字\n\n![图](assets/a.png)\n";
+const RICH_NOW = "# 周会\n\n今天**上午三点**开会,见 [[另一页]] 和[官网](https://example.com)。\n\n1. 确认预算\n2. 整理合同\n3. 写会议纪要\n\n- [x] 发通知\n\n```js 启动\nconst port = 8080;\n```\n\n| 人 | 时间 |\n| --- | --- |\n| 小李 | 周四 |\n\n> [!fold]- 备注和提醒\n>\n> 里面的字\n\n![图](assets/a.png)\n";
+
 // 拼出模拟后端存在 localStorage 里的数据(spec 第 8 节的结构)。
 // books: { 笔记本名: { 页面名: 内容 } },「默认」笔记本的名字是 "";
 // active: { 笔记本名: 当前页面 },modes: { 笔记本名: { 页面名: "view" } },book: 当前笔记本
@@ -5685,30 +5689,86 @@ describe("0.3.10: trash, backup notes, import staging, quick switch, pinned tabs
     assert.deepEqual(await p.$$eval("#history-list .trash-item", (els) => els.map((e) => e.classList.contains("active"))), [true, false]);
     assert.equal(await p.textContent("#history-sum"), "和现在的内容一样");
     await p.locator("#history-list .hi-body").nth(1).click();
-    const rows = () => p.$$eval("#history-diff > *", (els) => els.map((e) => [e.className.replace("pd-row pd-row-", ""), e.innerHTML]));
+    const rows = () => p.$$eval("#history-view .ProseMirror > *", (els) => els.filter((e) => getComputedStyle(e).display !== "none").map((e) => [e.className, e.innerHTML]));
     await until(rows, [
-      ["mod", '今天<del class="pd-del">下</del><ins class="pd-add">上</ins>午开会'],
-      ["same", ""],
-      ["same", "第 1 段没有变"],
-      ["pd-more", "⋯ 7 行没有变 ⋯"],
-      ["same", ""],
-      ["same", "第 9 段没有变"],
-      ["add", ""],
-      ["add", "新加的一段"],
+      ["", '今天<del class="pd-del">下</del><ins class="pd-add">上</ins>午开会'],
+      ["", "第 1 段没有变"],
+      ["pd-more ProseMirror-widget", "⋯ 7 段没有变 ⋯"],
+      ["", "第 9 段没有变"],
+      ["pd-block pd-block-add", "新加的一段"],
     ], "only what changed, with a little around it");
-    await p.click("#history-diff .pd-more");
-    assert.equal(await p.locator("#history-diff .pd-row").count(), 21, "the folded lines open");
-    // 全文:原样的旧内容;换一个版本时还是看全文
-    assert.ok(await p.isHidden("#history-preview"));
+    await p.click("#history-view .pd-more");
+    assert.equal((await rows()).length, 11, "the folded paragraphs open");
+    // 全文:旧内容,不带标记;换一个版本时还是看全文
     await p.click('#history-look [data-mode="text"]');
-    assert.ok(await p.isHidden("#history-diff"));
-    assert.match(await p.textContent("#history-preview"), /^今天下午开会\n/);
+    assert.ok(await p.isHidden("#history-sum"));
+    assert.deepEqual((await rows())[0], ["", "今天下午开会"]);
     await p.locator("#history-list .hi-body").nth(0).click();
-    await until(async () => (await p.textContent("#history-preview")).slice(0, 6), "今天上午开会", "another version");
-    assert.ok(await p.isHidden("#history-diff"));
+    await until(async () => (await rows())[0], ["", "今天上午开会"], "another version");
+    assert.ok(await p.isHidden("#history-sum"));
     await p.click('#history-look [data-mode="diff"]');
-    assert.ok(await p.isVisible("#history-diff"));
-    assert.equal(await p.locator("#history-diff .pd-more").count(), 0, "an unchanged page is shown whole");
+    assert.ok(await p.isVisible("#history-sum"));
+    assert.equal(await p.locator("#history-view .pd-more").count(), 0, "an unchanged page is shown whole");
+    await p.click("#history-close");
+    assert.equal(await p.locator("#history-view .ProseMirror").count(), 0, "the viewer is taken down with the window");
+  });
+
+  ui("page history: a version looks like it does in the editor, not like Markdown source, with the changes marked on it; nothing in it can be edited", { seed: {
+    ...seed({ "": { 首页: RICH_NOW, 另一页: "x" }, 工作: { 周报: "y" } }),
+    settings: { ...SETTINGS, page_history: true },
+    history: { "\n首页": [{ stamp: "20261221-090500-01", saved: 1796990000, content: RICH_OLD }] },
+  } }, async (h) => {
+    const { p } = h;
+    await p.evaluate(() => { window.__opened = []; window.open = (url) => window.__opened.push(url); window.__mockImage = (book, src) => "data:image/gif;base64,R0lGODlhAQABAAAAACw=#" + book + "|" + src; });
+    await h.tabMenu("首页");
+    await p.click('#ctx button[data-act="history"]');
+    const html = (sel) => p.$$eval(`#history-view .ProseMirror ${sel}`, (els) => els.map((e) => e.innerHTML));
+    const texts = (sel) => p.$$eval(`#history-view .ProseMirror ${sel}`, (els) => els.map((e) => e.textContent));
+    await p.locator("#history-view .ProseMirror").waitFor();
+    // 列表里的开头也不带 Markdown 的符号
+    await until(() => p.textContent("#history-list .ti-preview"), "周会 今天下午三点开会,见 [[另一页]] 和官网。 确认预算 联系供应商 整理合同 发通知 const port = 3000; 人 时间 小李 周二 备注 里面的字", "plain words in the list");
+    // 和现在比:改动标在排好版的内容上
+    assert.deepEqual(await texts("h1"), ["周会"]);
+    assert.deepEqual(await html("p > strong"), ['<del class="pd-del">下</del><ins class="pd-add">上</ins>午三点']);
+    assert.deepEqual(await p.$$eval("#history-view ol > li", (els) => els.map((e) => [e.value, e.className, e.textContent])), [[1, "", "确认预算"], [2, "pd-block pd-block-del", "联系供应商"], [2, "", "整理合同"], [3, "pd-block pd-block-add", "写会议纪要"]]);
+    assert.deepEqual(await p.$$eval('#history-view li[data-item-type="task"]', (els) => els.map((e) => [e.dataset.checked, e.className])), [["true", "pd-block pd-block-fmt"]]);
+    assert.deepEqual(await texts(".codeblock code"), ["const port = 30008080;"]);
+    assert.deepEqual(await texts(".codeblock code .hljs-keyword"), ["const"]);
+    assert.deepEqual(await texts("td .pd-del, .ProseMirror td .pd-add"), ["二", "四"]);
+    // 折叠块里有改动:先展开;标题改了的也标出来,点三角收起
+    assert.deepEqual(await html(".fold-title"), ['备注<ins class="pd-add">和提醒</ins>']);
+    assert.equal(await p.locator("#history-view .fold-block.fold-closed").count(), 0);
+    await p.click("#history-view .fold-toggle");
+    assert.equal(await p.locator("#history-view .fold-block.fold-closed").count(), 1);
+    assert.deepEqual(await p.$$eval("#history-sum > *", (els) => els.map((e) => e.textContent)), ["后来加了 14 字", "后来删了 11 字", "改了格式"]);
+
+    // 全文:旧内容,和编辑器里的样子一样
+    await p.click('#history-look [data-mode="text"]');
+    assert.deepEqual(await html("p > strong"), ["下午三点"]);
+    assert.deepEqual(await texts(".codeblock code"), ["const port = 3000;"]);
+    assert.equal(await p.inputValue("#history-view .cb-title"), "启动");
+    assert.equal((await texts(".page-link")).join(""), "[[另一页]]");
+    assert.match(await p.getAttribute('#history-view img[alt="图"]', "src"), /#\|assets\/a\.png$/);
+    assert.equal(await p.locator("#history-view .fold-block.fold-closed").count(), 1, "closed the way it was saved");
+    assert.equal(await p.locator("#history-view :is(.pd-add, .pd-del, .pd-block, .pd-more)").count(), 0);
+    const font = (root, sel) => p.$eval(`${root} .ProseMirror ${sel}`, (e) => { const s = getComputedStyle(e); return [s.fontSize, s.fontWeight, s.color, s.lineHeight, s.backgroundColor]; });
+    for (const sel of ["h1", "p", "strong", "ol", "blockquote", ".codeblock", "th", "a[href]"]) assert.deepEqual(await font("#history-view", sel), await font("#editor", sel), sel);
+
+    // 只能看:打字、点任务方框不改;点链接不跳走,Ctrl+点击才打开
+    const before = await p.innerHTML("#history-view .ProseMirror");
+    const task = await p.locator('#history-view li[data-item-type="task"]').boundingBox();
+    await p.mouse.click(task.x - 12, task.y + 10);
+    await p.keyboard.type("abc");
+    assert.equal(await p.innerHTML("#history-view .ProseMirror"), before);
+    const url = p.url();
+    await p.click("#history-view a[href]");
+    assert.deepEqual(await p.evaluate(() => window.__opened), []);
+    await p.click("#history-view a[href]", { modifiers: ["Control"] });
+    await until(() => p.evaluate(() => window.__opened), ["https://example.com"], "Ctrl+click opens the link");
+    assert.equal(p.url(), url);
+    await p.keyboard.press("Escape");
+    await until(() => p.isHidden("#history"), true, "Esc closes it");
+    assert.equal(await h.mockFile("", "首页"), RICH_NOW, "the page is not touched");
   });
 
   ui("page history: saving keeps the old content; the tab menu lists versions, shows one, restores it after asking, and the content before the restore is kept too", { seed: { ...seed({ "": { 首页: "第一版" } }), settings: { ...SETTINGS, page_history: true } } }, async (h) => {
@@ -5730,7 +5790,7 @@ describe("0.3.10: trash, backup notes, import staging, quick switch, pinned tabs
     await p.click('#ctx button[data-act="history"]');
     const rows = () => p.$$eval("#history-list .ti-preview", (els) => els.map((e) => e.textContent));
     await until(rows, ["第一版"], "the content before the edit is kept");
-    await until(() => p.innerHTML("#history-diff"), '<div class="pd-row pd-row-mod">第一版<ins class="pd-add">,改过</ins></div>', "the newest version is shown right away");
+    await until(() => p.innerHTML("#history-view .ProseMirror"), '<p>第一版<ins class="pd-add">,改过</ins></p>', "the newest version is shown right away");
     // 取消:什么都不动,窗口还开着
     await p.click('#history-list button[data-act="restore"]');
     await p.click("#dialog-cancel");

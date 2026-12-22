@@ -8,7 +8,7 @@ export { clipboard } from "@milkdown/kit/plugin/clipboard";
 export { trailing } from "@milkdown/kit/plugin/trailing";
 export { $prose, $view, $shortcut, $markSchema, $remark, callCommand, getMarkdown } from "@milkdown/kit/utils";
 export { Plugin, PluginKey, TextSelection, NodeSelection, EditorState, Selection } from "@milkdown/kit/prose/state";
-export { Decoration, DecorationSet } from "@milkdown/kit/prose/view";
+export { EditorView, Decoration, DecorationSet } from "@milkdown/kit/prose/view";
 export { Fragment, Slice } from "@milkdown/kit/prose/model";
 export { undo, redo, closeHistory } from "@milkdown/kit/prose/history";
 export { toggleMark, setBlockType, wrapIn, lift } from "@milkdown/kit/prose/commands";

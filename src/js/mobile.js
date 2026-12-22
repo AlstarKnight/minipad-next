@@ -1,6 +1,6 @@
 // Android-only Milkdown editor. Persist Markdown; binary images go to the book's assets folder.
 import { $prose, Plugin, Selection, TextSelection } from "../vendor/milkdown.js";
-import { createEditor, editorDebug, showInEditor, syncContent, setMobileLocalPathEnabled, setLazyLongPages, toggleTask } from "./editor.js";
+import { createEditor, editorDebug, parse, showInEditor, syncContent, setMobileLocalPathEnabled, setLazyLongPages, toggleTask } from "./editor.js";
 import { imageSrc } from "./images.js";
 import { state as desktopState } from "./state.js";
 import { setSelectionBar, setFormatBarItems } from "./formatbar.js";
@@ -10,7 +10,8 @@ import { makeSharedColorTools, setColorLibrarySaver, refreshSharedColors } from 
 import { ask, askText, closeDialog, closeMenu, dialogOpen, openMenu, toast } from "./ui.js";
 import { setPageLinkHost, pageNamesChanged, applyPageLinkSettings, linkIndex, linkPosition } from "./pagelinkview.js";
 import { resolveTarget, retarget, fileName, backlinks } from "./pagelinks.js";
-import { pageDiff, diffSummary, renderDiff } from "./pagediff.js";
+import { pageDiff, diffSummary, docPreview } from "./pagediff.js";
+import { showRich, closeRich } from "./richview.js";
 import { nameScore, termsOf } from "./match.js";
 import { BOOK_ICONS, bookIcon, iconColor } from "./bookicons.js";
 import { applyExpandSettings, setExpandHost } from "./expand.js";
@@ -1204,14 +1205,16 @@ function pageMenu(book, name, at) {
 
 // ---- 历史版本(0.5.14):保存时把原来的内容留一份(同一页十分钟内最多一份,最多 20 份,放在笔记本文件夹的
 // .history 里,不同步也不备份)。默认关闭,外观设置里打开。页面菜单里点开,列出时间、后来加了删了多少字和开头一段,
-// 点一个先看它和现在的内容差在哪(也能看全文),再点「恢复这个版本」;恢复前现在的内容也先留一份 ----
+// 点一个先看它和现在的内容差在哪(也能看全文,样子和编辑器里一样),再点「恢复这个版本」;恢复前现在的内容也先留一份 ----
 const historySheet = el("mobile-history");
 let historyList = [];
 let historyPage = null;
-let historyNow = ""; // 这一页现在的内容
+let historyNow = null; // 这一页现在的内容(编辑器的文档)
+let historyLooking = null; // 正在看的版本:{ text: 全文, diff: 和现在的差别 },都是 showRich 要的样子
 let historyMode = "diff"; // 怎么看一个版本:diff 和现在比 / text 全文;这次运行里记着
 function showHistorySheet(open) {
   historySheet.hidden = !open;
+  if (!open) closeRich();
   el("history-backdrop").hidden = !open;
 }
 function historyTime(secs) {
@@ -1224,7 +1227,7 @@ async function showHistory(book, name) {
   try {
     await flush();
     historyList = await invoke("mobile_page_history", { book, name });
-    if (historyList.length) historyNow = (await invoke("mobile_read_note", { book, name })).content;
+    if (historyList.length) historyNow = parse((await invoke("mobile_read_note", { book, name })).content);
   } catch (error) {
     toast("没能读出历史版本:" + error, 5000);
     return;
@@ -1262,42 +1265,41 @@ async function showHistory(book, name) {
   showHistorySheet(true);
   void countHistory();
 }
-const historyText = (page, entry) => invoke("mobile_read_history", { book: page.book, name: page.name, stamp: entry.stamp });
-// 每一行写上后来加了、删了多少字:各版本的开头常常一样,光看开头分不出改了什么。一个个读,关掉或换了页就停
+const historyDoc = async (page, entry) => parse(await invoke("mobile_read_history", { book: page.book, name: page.name, stamp: entry.stamp }));
+// 每一行写上后来加了、删了多少字:各版本的开头常常一样,光看开头分不出改了什么。开头那段也换成不带 Markdown 符号的文字。一个个读,关掉或换了页就停
 async function countHistory() {
   const page = historyPage;
   for (const [i, entry] of historyList.entries()) {
-    const text = await historyText(page, entry).catch(() => null);
+    const old = await historyDoc(page, entry).catch(() => null);
     if (historyPage !== page || historySheet.hidden) return;
-    if (text !== null) el("history-list").children[i].querySelector(".pd-sum").replaceChildren(...diffSummary(pageDiff(text, historyNow)));
+    if (!old) continue;
+    const row = el("history-list").children[i];
+    row.querySelector(".bl-line").textContent = docPreview(old);
+    row.querySelector(".pd-sum").replaceChildren(...diffSummary(pageDiff(old, historyNow)));
   }
 }
 // 看一个版本:列表换成它和现在的差别(或全文)和「返回列表」「恢复这个版本」;entry 是 null 时回到列表
 let historyEntry = null;
-function showHistoryLook(entry, text = "") {
+function showHistoryLook(entry, doc) {
   historyEntry = entry;
   el("history-look").hidden = !entry;
   el("history-list").hidden = !!entry;
   el("history-page").hidden = !!entry;
-  if (!entry) return;
+  if (!entry) return closeRich();
   el("history-when").textContent = `${historyTime(entry.saved)} 的版本:`;
-  el("history-text").textContent = text || "(空白页)";
-  const diff = pageDiff(text, historyNow);
-  el("history-sum").replaceChildren(...diffSummary(diff));
-  renderDiff(el("history-diff"), diff);
+  historyLooking = { text: { doc }, diff: pageDiff(doc, historyNow) };
+  el("history-sum").replaceChildren(...diffSummary(historyLooking.diff));
   showHistoryMode();
-  el("history-text").scrollTop = 0;
 }
 function showHistoryMode() {
   for (const b of el("history-modes").children) b.setAttribute("aria-pressed", String(b.dataset.mode === historyMode));
-  el("history-diff").hidden = historyMode !== "diff";
   el("history-sum").hidden = historyMode !== "diff";
-  el("history-text").hidden = historyMode !== "text";
+  showRich(el("history-view"), historyLooking[historyMode], historyPage.book);
 }
 async function lookHistory(entry) {
   const page = historyPage;
   try {
-    showHistoryLook(entry, await historyText(page, entry));
+    showHistoryLook(entry, await historyDoc(page, entry));
   } catch (error) {
     toast("没能读出这个版本:" + error, 5000);
   }

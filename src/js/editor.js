@@ -90,7 +90,7 @@ export function markLocalPathMissing(path, missing) {
     view.dispatch(view.state.tr.setMeta(localPathKey, true).setMeta("addToHistory", false));
   }, 30);
 }
-const localPathDecorations = (doc, from = 0, to = doc.content.size) => {
+export const localPathDecorations = (doc, from = 0, to = doc.content.size) => {
   if (!pathSettings.local_path_enabled) return DecorationSet.empty;
   const decorations = [];
   doc.nodesBetween(from, to, (node, pos) => {
@@ -185,7 +185,8 @@ const plainEmails = $remark("plainEmails", () => () => (tree, file) => {
   };
   walk(tree);
 });
-const parse = (md) => ctx.get(parserCtx)(md);
+// 历史版本也用它(见 history.js)
+export const parse = (md) => ctx.get(parserCtx)(md);
 // 保留引用块的 [!fold] 识别标记，避免 remark-stringify 逃逸 '['。
 const serialize = (doc) => ctx.get(serializerCtx)(doc);
 
@@ -406,7 +407,7 @@ const afterRule = $prose(
 
 // 链接:Ctrl+点击用系统浏览器打开(附件链接 assets/… 用关联的程序打开,见 main.js 的 openLink)
 let openLink = () => {};
-function clickLink(v, e) {
+export function clickLink(v, e) {
   if (!(e.ctrlKey || e.metaKey)) return false;
   const a = e.target.closest?.("a[href]");
   if (!a || !v.dom.contains(a)) return false;

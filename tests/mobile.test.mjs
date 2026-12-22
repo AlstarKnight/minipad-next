@@ -3136,6 +3136,41 @@ test("page history on the phone is off by default; the switch in the look settin
   }
 });
 
+test("page history on the phone looks like the editor, not like Markdown source, with the changes marked on it", async () => {
+  const { context, page, errors } = await open({ look: { page_history: true } });
+  try {
+    await page.evaluate(() => {
+      window.__mobileTest.history = { "\n二": [{ stamp: "20261221-090500-01", saved: 1796990000, preview: "## 旧标题 **重点**", content: "## 旧标题\n\n第二页的**重点**\n\n- [x] 做完的\n\n```js\nconst a = 1;\n```\n\n![图](assets/a.png)\n\n[官网](https://example.com)\n" }] };
+    });
+    await page.click("#open-drawer");
+    await longPressOn(page.locator('#notes-list button[data-page="二"]'));
+    await page.click('#ctx [data-act="history"]');
+    await page.waitForFunction(() => document.querySelector("#history-list .bl-line")?.textContent === "旧标题 第二页的重点 做完的 const a = 1; 官网");
+    await page.click("#history-list .bl-line");
+    const view = page.locator("#history-view .ProseMirror");
+    assert.deepEqual(await view.locator(".pd-block-del").evaluateAll((els) => els.map((e) => e.tagName)), ["H2", "UL", "DIV", "P", "P"]);
+    assert.equal(await view.locator("p").first().innerHTML(), '第二页<del class="pd-del">的</del><strong><del class="pd-del">重点</del></strong>');
+    await page.click('#history-modes [data-mode="text"]');
+    assert.equal(await view.locator("h2").textContent(), "旧标题");
+    assert.equal(await view.locator("strong").textContent(), "重点");
+    assert.equal(await view.locator('li[data-item-type="task"][data-checked="true"]').count(), 1);
+    assert.equal(await view.locator(".codeblock .hljs-keyword").textContent(), "const");
+    assert.match(await view.locator('img[alt="图"]').getAttribute("src"), /note\.localhost\/img\?book=&path=assets%2Fa\.png$/);
+    assert.equal(await view.getAttribute("contenteditable"), "false");
+    // 点链接不能把整个应用换成那个网页
+    const url = page.url();
+    await view.locator("a[href]").click();
+    assert.equal(page.url(), url);
+    // 不比屏幕宽
+    assert.equal(await page.evaluate(() => { const v = document.querySelector("#history-view"); return v.scrollWidth <= v.clientWidth; }), true);
+    await page.click("#close-history");
+    assert.equal(await page.locator("#history-view .ProseMirror").count(), 0);
+    assert.deepEqual(errors, []);
+  } finally {
+    await context.close();
+  }
+});
+
 test("page history on the phone: the page menu lists saved versions, a tap shows what changed since (or the whole text), restoring asks first; back steps out", async () => {
   const { context, page, errors } = await open({ look: { ui: "classic", page_history: true } });
   try {
@@ -3159,17 +3194,17 @@ test("page history on the phone: the page menu lists saved versions, a tap shows
     await page.locator("#history-look").waitFor({ state: "visible" });
     assert.equal(await page.locator("#history-when").textContent(), "12月21日 09:05 的版本:");
     assert.equal(await page.locator("#history-sum").textContent(), "后来加了 3 字后来删了 5 字");
-    assert.equal(await page.locator("#history-diff").innerHTML(), '<div class="pd-row pd-row-del">最早的样子</div><div class="pd-row pd-row-add">第二页</div>');
-    assert.equal(await page.locator("#history-text").isHidden(), true);
+    const shown = () => page.locator("#history-view .ProseMirror").innerHTML();
+    assert.equal(await shown(), '<p class="pd-block pd-block-del">最早的样子</p><p class="pd-block pd-block-add">第二页</p>');
     await page.click('#history-modes [data-mode="text"]');
-    assert.equal(await page.locator("#history-text").textContent(), "最早的样子");
-    assert.equal(await page.locator("#history-diff").isHidden(), true);
+    assert.equal(await shown(), "<p>最早的样子</p>");
+    assert.equal(await page.locator("#history-sum").isHidden(), true);
     assert.equal(await page.locator("#history-list").isHidden(), true);
     await page.evaluate(() => window.__mobileTest.back());
     assert.equal(await page.locator("#history-look").isHidden(), true);
     assert.equal(await page.locator("#history-list").isVisible(), true);
     await page.locator("#history-list .bl-page", { hasText: "15:00" }).click();
-    assert.equal(await page.locator("#history-text").textContent(), "第二页 改过");
+    await page.locator("#history-view .ProseMirror", { hasText: "第二页 改过" }).waitFor();
     await page.click("#history-back");
     assert.equal(await page.locator("#history-list").isVisible(), true);
     // 恢复要先确认,取消:什么都不动
