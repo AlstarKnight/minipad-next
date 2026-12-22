@@ -446,7 +446,11 @@ pub fn create_note(dir: &Path, base: &str) -> Result<String, String> {
             .create_new(true)
             .open(note_path(dir, &name))
         {
-            Ok(_) => return Ok(name),
+            Ok(_) => {
+                // 这个名字下还有历史版本的话,是在应用外面删掉的同名页面留下的(0.5.16):新页面不接手
+                let _ = fs::remove_dir_all(history_dir(dir, &name));
+                return Ok(name);
+            }
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
             Err(e) => return Err(format!("新建页面「{name}」失败:{e}")),
         }
@@ -788,10 +792,23 @@ pub fn keep_page_history(root: &Path, book: &str, name: &str, old: &[u8]) {
     }
 }
 
+/// 同步下载来一个这台设备上从没有过的页面时(0.5.16),同名的历史版本是在应用外面删掉的旧页面留下的,
+/// 删掉,免得新页面接手。和 keep_page_history 一样,不是笔记本里的页面就不管
+pub fn drop_page_history(root: &Path, book: &str, name: &str) {
+    if book == crate::images::DIR || page_path(root, book, name).is_err() {
+        return;
+    }
+    if let Ok(dir) = book_dir(root, book) {
+        let _ = fs::remove_dir_all(history_dir(&dir, name));
+    }
+}
+
 /// 页面改名、换笔记本、进出回收站时,它的历史版本跟着搬过去(0.5.14)。新位置上已经有的历史是早就
 /// 不在了的同名页面留下的,先删掉,免得这一页接手别的页面的历史;只改大小写时(Windows 上是同一个文件夹)直接改名
 fn move_history(from: &Path, to: &Path) -> Result<(), String> {
     if !from.is_dir() {
+        // 这一页自己没有历史(比如刚新建就改名),也不接手新位置上留着的(0.5.16)
+        let _ = fs::remove_dir_all(to);
         return Ok(());
     }
     let same = from.to_string_lossy().to_lowercase() == to.to_string_lossy().to_lowercase();
@@ -2322,6 +2339,72 @@ mod tests {
         assert_eq!(count("", "空"), 1);
         assert_eq!(delete_if_empty(&root, "", "空"), Ok(true));
         assert!(!history_dir(&root, "空").exists());
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_page_deleted_outside_the_app_leaves_no_history_to_a_new_page_of_the_same_name() {
+        let root = temp_dir("history-outside");
+        let work = create_book(&root, "工作").unwrap();
+        let dir = book_dir(&root, &work).unwrap();
+        fs::write(note_path(&dir, "周报"), "旧页面").unwrap();
+        save_page(&root, &work, "周报", "旧页面改过", None, HISTORY, "s").unwrap();
+        assert_eq!(page_history(&root, &work, "周报").unwrap().len(), 1);
+        // 在资源管理器里删掉页面文件,历史留在 .history 里;之后新建同名页面,不接手那些历史
+        fs::remove_file(note_path(&dir, "周报")).unwrap();
+        assert_eq!(create_note(&dir, "周报").unwrap(), "周报");
+        assert!(page_history(&root, &work, "周报").unwrap().is_empty());
+        // 同步下载来一个这台设备上从没有过的同名页面,也一样
+        save_page(&root, &work, "周报", "新页面", None, HISTORY, "s").unwrap();
+        assert_eq!(page_history(&root, &work, "周报").unwrap().len(), 0);
+        fs::write(note_path(&dir, "周报"), "新页面改过").unwrap();
+        keep_page_history(&root, &work, "周报", "新页面".as_bytes());
+        assert_eq!(page_history(&root, &work, "周报").unwrap().len(), 1);
+        fs::remove_file(note_path(&dir, "周报")).unwrap();
+        drop_page_history(&root, &work, "周报");
+        assert!(!history_dir(&dir, "周报").exists());
+        // 名字不对(会跑到笔记本外面)的不动
+        let other = book_dir(&root, &create_book(&root, "重要").unwrap()).unwrap();
+        fs::write(note_path(&other, "页"), "x").unwrap();
+        drop_page_history(&root, &work, "../../重要");
+        drop_page_history(&root, "..", "重要");
+        assert!(note_path(&other, "页").exists());
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_page_without_history_takes_none_when_it_gets_the_name_of_a_page_deleted_outside() {
+        let root = temp_dir("history-outside-move");
+        let work = create_book(&root, "工作").unwrap();
+        let dir = book_dir(&root, &work).unwrap();
+        let kept = || page_history(&root, &work, "周报").unwrap().len();
+        // 「周报」有一个历史版本,页面文件在资源管理器里删掉
+        let delete_outside = || {
+            fs::write(note_path(&dir, "周报"), "旧页面").unwrap();
+            save_page(&root, &work, "周报", "旧页面改过", None, HISTORY, "s").unwrap();
+            fs::remove_file(note_path(&dir, "周报")).unwrap();
+            assert_eq!(kept(), 1);
+        };
+        // 新建一页再把标签改名成「周报」
+        delete_outside();
+        let new = create_note(&dir, "新页面").unwrap();
+        assert_eq!(rename_note(&root, &work, &new, "周报").unwrap(), "周报");
+        assert_eq!(kept(), 0);
+        // 删掉(进回收站),这个名字又留下别的页面的历史,再恢复
+        move_to_trash(&root, &work, "周报").unwrap();
+        delete_outside();
+        let id = list_trash(&root).unwrap()[0].id.clone();
+        assert_eq!(
+            restore_trash(&root, &id).unwrap(),
+            (work.clone(), "周报".to_string())
+        );
+        assert_eq!(kept(), 0);
+        // 从别的笔记本移过来
+        fs::remove_file(note_path(&dir, "周报")).unwrap();
+        delete_outside();
+        create_note(&root, "周报").unwrap();
+        assert_eq!(move_note(&root, "", "周报", &work).unwrap(), "周报");
+        assert_eq!(kept(), 0);
         fs::remove_dir_all(&root).unwrap();
     }
 

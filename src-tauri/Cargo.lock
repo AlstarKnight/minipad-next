@@ -2058,7 +2058,7 @@ checksum = "d5848f5a9e8117cf94f2f90faac24a87ff81600ff8628c1e3deaab572e76bfa1"
 
 [[package]]
 name = "minipad-next"
-version = "0.5.15"
+version = "0.5.16"
 dependencies = [
  "base64 0.23.1",
  "chrono",

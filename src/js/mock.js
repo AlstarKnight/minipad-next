@@ -319,6 +319,8 @@ export function mockApi() {
     db.books = big;
     for (const b of Object.values(db.books)) fixBook(b);
     db.book = window.__mockControl.book ?? db.book;
+    // 长页面的历史版本也放不进 localStorage(0.5.16)
+    db.history = window.__mockControl.history ?? db.history;
   }
   const persist = () => {
     if (big) return;
