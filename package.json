@@ -1,6 +1,6 @@
 {
   "name": "minipad-next",
-  "version": "0.5.14",
+  "version": "0.5.15",
   "private": true,
   "description": "热键呼出的悬浮多标签笔记本,参考 minipad2 的使用体验",
   "scripts": {
@@ -19,9 +19,9 @@
     "check": "node scripts/check.mjs"
   },
   "devDependencies": {
-    "@tauri-apps/cli": "^2.12.1",
+    "@tauri-apps/cli": "^2.13.1",
     "esbuild": "^0.28.2",
-    "playwright": "1.64.0"
+    "playwright": "1.64.1"
   },
   "dependencies": {
     "@highlightjs/cdn-assets": "^11.12.0",

@@ -323,7 +323,7 @@ pub struct Journal {
 pub fn journal_path(data_dir: &Path, server: &str, user: &str, folder: &str) -> PathBuf {
     let identity = format!("{server}\n{user}\n{folder}");
     let digest = Sha256::digest(identity.as_bytes());
-    data_dir.join(format!("webdav-{:x}.json", digest))
+    data_dir.join(format!("webdav-{}.json", hex_digest(&digest)))
 }
 
 /// 记录同时绑定本地笔记根目录，换目录时不会误认为大量文件被删除。
@@ -342,7 +342,7 @@ pub fn journal_path_for_root(
         root.to_string_lossy()
     );
     let digest = Sha256::digest(identity.as_bytes());
-    data_dir.join(format!("webdav-{:x}.json", digest))
+    data_dir.join(format!("webdav-{}.json", hex_digest(&digest)))
 }
 
 pub fn read_journal(path: &Path) -> Result<(Journal, bool), String> {
@@ -447,12 +447,22 @@ pub fn content_hash(path: &str, bytes: &[u8]) -> String {
                     meta.remove(local);
                 }
                 if let Ok(shared) = serde_json::to_vec(&value) {
-                    return format!("{:x}", Sha256::digest(shared));
+                    return hex_digest(&Sha256::digest(shared));
                 }
             }
         }
     }
-    format!("{:x}", Sha256::digest(bytes))
+    hex_digest(&Sha256::digest(bytes))
+}
+
+/// 哈希写成小写十六进制(sha2 0.11 起算出来的结果不能直接用 {:x} 格式化)
+pub(crate) fn hex_digest(digest: &[u8]) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::with_capacity(digest.len() * 2);
+    for byte in digest {
+        let _ = write!(out, "{byte:02x}");
+    }
+    out
 }
 
 /// assets 里的图片和附件可能很大(附件最大 200 MB):哈希边读边算,上传、下载也边读边传,
@@ -467,8 +477,16 @@ fn file_hash(path: &str, file: &Path) -> std::io::Result<String> {
         return fs::read(file).map(|bytes| content_hash(path, &bytes));
     }
     let mut hasher = Sha256::new();
-    std::io::copy(&mut fs::File::open(file)?, &mut hasher)?;
-    Ok(format!("{:x}", hasher.finalize()))
+    let mut file = fs::File::open(file)?;
+    let mut buf = vec![0; 64 * 1024];
+    loop {
+        let n = file.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok(hex_digest(&hasher.finalize()))
 }
 
 /// 写进去(或者读出来)的同时算哈希
@@ -497,7 +515,7 @@ impl<T: Read> Read for Hashing<T> {
 }
 
 fn hex(hasher: &Mutex<Sha256>) -> String {
-    format!("{:x}", hasher.lock().unwrap().clone().finalize())
+    hex_digest(&hasher.lock().unwrap().clone().finalize())
 }
 
 /// 同步时下载大文件用的临时文件夹:笔记文件夹里的 .sync-tmp(点开头,不算笔记本也不同步)。
